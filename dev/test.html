@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Pinpoint test page</title>
+<style>body{font:16px system-ui;padding:24px} .btn{padding:8px 14px;border-radius:6px;background:#2563eb;color:#fff;border:0}</style>
+</head><body>
+<div id="app" data-lov-id="app-root">
+  <h1 class="title">Welcome</h1>
+  <button class="btn">Buy now</button>
+  <button class="btn">Learn more</button>
+  <input class="field" value="secret-password-123">
+</div>
+<pre id="result"></pre>
+<script>
+// Stub of the chrome.* APIs the content script uses, so it can run outside the extension.
+window.__sent = []; window.__store = {}; const lis = [];
+window.chrome = {
+  storage: {
+    local: { get: (k, cb) => cb({ ...window.__store }), set: o => { const old = {}; for (const k in o) { old[k] = { newValue: o[k] }; } Object.assign(window.__store, o); lis.forEach(f => f(old)); } },
+    onChanged: { addListener: f => lis.push(f) }
+  },
+  runtime: { sendMessage: m => window.__sent.push(m) }
+};
+</script>
+<script src="../extension/content/source-hint.js"></script>
+<script src="../extension/content/inspect.js"></script>
+</body></html>

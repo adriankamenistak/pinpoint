@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Sidepanel test</title></head><body>
+<script>
+// Stubs for chrome.* and the Anthropic API, so the real side panel code runs outside the extension.
+const store = {}, changeLis = [], msgLis = [];
+window.chrome = {
+  storage: {
+    local: {
+      get: async k => ({ [k]: store[k] }),
+      set: async o => { const c = {}; for (const k in o) c[k] = { newValue: o[k] }; Object.assign(store, o); changeLis.forEach(f => f(c)); },
+      remove: async k => { delete store[k]; }
+    },
+    onChanged: { addListener: f => changeLis.push(f) }
+  },
+  runtime: { onMessage: { addListener: f => msgLis.push(f) } },
+  tabs: { captureVisibleTab: async () => { throw new Error('no tab in test'); } }
+};
+window.__emit = m => msgLis.forEach(f => f(m));
+window.__calls = [];
+window.__mode = 'ok';
+const sse = evs => evs.map(e => 'event: x\ndata: ' + JSON.stringify(e) + '\n\n').join('');
+const realFetch = window.fetch;
+window.fetch = async (url, init) => {
+  if (!String(url).includes('api.anthropic.com')) return realFetch(url, init);
+  window.__calls.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+  if (window.__mode === '401') return new Response(JSON.stringify({ error: { message: 'invalid x-api-key' } }), { status: 401 });
+  const evs = window.__mode === 'refusal'
+    ? [{ type: 'message_delta', delta: { stop_reason: 'refusal' } }]
+    : [{ type: 'content_block_delta', delta: { type: 'thinking_delta', thinking: 'hmm' } },
+       { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Make the ' } },
+       { type: 'content_block_delta', delta: { type: 'text_delta', text: '"Learn more" button green.' } },
+       { type: 'message_delta', delta: { stop_reason: 'end_turn' } }];
+  const body = sse(evs), mid = Math.floor(body.length / 2), enc = new TextEncoder();
+  // Split mid-event on purpose to exercise the buffer handling.
+  return new Response(new ReadableStream({ start(c) { c.enqueue(enc.encode(body.slice(0, mid))); c.enqueue(enc.encode(body.slice(mid))); c.close(); } }), { status: 200 });
+};
+</script>
+<script>
+fetch('../extension/sidepanel/sidepanel.html').then(r => r.text()).then(t => {
+  const base = '../extension/sidepanel/';
+  document.open();
+  document.write(t.replace('href="sidepanel.css"', `href="${base}sidepanel.css"`).replace(/src="(\w+\.js)"/g, `src="${base}$1"`));
+  document.close();
+});
+</script>
+</body></html>
