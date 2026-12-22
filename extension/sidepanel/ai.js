@@ -3,7 +3,7 @@
 // shortcut: raw fetch instead of the SDK because the extension has no build step; bundle the SDK if one is added.
 window.AI = (() => {
   const KEY = 'pp_api_key';
-  const MODEL = 'claude-opus-5-5';
+  const MODEL = 'claude-opus-5-6';
 
   const getKey = async () => (await chrome.storage.local.get(KEY))[KEY] || '';
   const setKey = k => chrome.storage.local.set({ [KEY]: k.trim() });
