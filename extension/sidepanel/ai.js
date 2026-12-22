@@ -11,7 +11,7 @@ window.AI = (() => {
 
   async function transport() {
     const key = await getKey();
-    if (!key) throw new Error('Add your Anthropic API key first.');
+    if (!key) throw new Error('Add your API key first.');
     return {
       url: 'https://api.anthropic.com/v1/messages',
       headers: {
@@ -58,7 +58,7 @@ window.AI = (() => {
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       const msg = err.error?.message || res.statusText;
-      throw new Error(res.status === 401 ? 'The API key was rejected. Check it and try again.' : `API error ${res.status}: ${msg}`);
+      throw new Error(res.status === 401 ? 'API key rejected. Paste it again.' : `API error ${res.status}: ${msg}`);
     }
 
     const reader = res.body.getReader(), dec = new TextDecoder();
@@ -76,16 +76,16 @@ window.AI = (() => {
         if (ev.type === 'content_block_start' && ev.content_block?.type === 'text') blocks.push(ev.content_block.text || '');
         else if (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta') blocks[blocks.length - 1] += ev.delta.text;
         else if (ev.type === 'message_delta' && ev.delta?.stop_reason) stop = ev.delta.stop_reason;
-        else if (ev.type === 'error') throw new Error(ev.error?.message || 'The stream failed.');
+        else if (ev.type === 'error') throw new Error(ev.error?.message || 'Connection lost. Try again.');
       }
     }
-    if (stop === 'refusal') throw new Error('The AI declined this request. Rephrase it and try again.');
-    if (stop === 'max_tokens') throw new Error('The answer was too long. Ask for a smaller change.');
+    if (stop === 'refusal') throw new Error('The AI declined. Rephrase it.');
+    if (stop === 'max_tokens') throw new Error('Too much at once. Ask for less.');
     // A fallback model can take over mid-answer: it either starts over (last block) or continues (all blocks).
     for (const s of stop === 'end_turn' ? [blocks.at(-1), blocks.join('')] : []) {
       try { return JSON.parse(s); } catch { /* try the next reading */ }
     }
-    throw new Error('The AI sent an unusable answer. Try again.');
+    throw new Error('Unusable answer. Try again.');
   }
 
   return { getKey, setKey, clearKey, generate };

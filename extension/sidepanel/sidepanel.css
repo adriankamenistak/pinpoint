@@ -13,7 +13,10 @@ main > .row { margin-top:8px; }
 #log p { margin:0; padding:7px 10px; border-radius:8px; white-space:pre-wrap; overflow-wrap:anywhere; }
 #log .me { align-self:flex-end; max-width:88%; background:#33295f; }
 #log .ai { background:var(--card); border:1px solid var(--line); }
-#log .note { padding:0 10px; }
+#log .note { margin:0; padding:0 10px; background:none; border:0; }
+#log .note summary { font-weight:400; }
+#found details { margin:0; padding:0; border:0; }
+#found summary { font-weight:400; color:var(--muted); }
 #status { margin:8px 0 0; }
 #status:empty { display:none; }
 #result { margin-top:20px; }

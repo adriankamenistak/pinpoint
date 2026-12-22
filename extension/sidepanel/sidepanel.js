@@ -53,11 +53,14 @@ $('#check').addEventListener('click', async () => {
   if (cap !== mine) return;
   if (gone) return say(GONE);
   const box = $('#found'), line = (tag, text, cls = '') => Object.assign(document.createElement(tag), { textContent: text, className: cls });
-  const list = items => { const ul = document.createElement('ul'); ul.append(...items.map(f => line('li', f.text))); return ul; };
+  const ul = items => { const u = document.createElement('ul'); u.append(...items.map(f => line('li', f.text))); return u; };
+  const more = (summary, items) => { const d = document.createElement('details'); d.append(line('summary', summary), ul(items)); return d; };
   const fresh = found.filter(f => !f.old), old = found.filter(f => f.old);
-  box.replaceChildren(line('b', !turns.length ? `Checked the original: ${old.length || 'nothing'} to look at` : fresh.length ? `Your change caused ${fresh.length} thing${fresh.length > 1 ? 's' : ''}` : 'Your change broke nothing I can measure'));
-  if (fresh.length) box.append(list(fresh));
-  if (old.length) { if (turns.length) box.append(line('p', 'Already like this before:', 'muted')); box.append(list(old)); }
+  const top = turns.length ? fresh : old; // before any change, what is already there is the answer
+  box.replaceChildren(line('b', top.length ? `⚠️ ${top.length} to look at` : '✅ Layout is fine'));
+  if (top.length) box.append(ul(top.slice(0, 5)));
+  if (top.length > 5) box.append(more(`${top.length - 5} more`, top.slice(5)));
+  if (turns.length && old.length) box.append(more(`${old.length} from before your change`, old));
   box.hidden = false;
   scrollTo(0, 0);
 });
@@ -81,7 +84,13 @@ function render(pending) {
   for (const t of turns) {
     bubble('me', t.request);
     bubble('ai', t.reply);
-    if (t.hidden) bubble('note muted', `Not shown in the preview: ${t.hidden}`);
+    if (t.hidden) {
+      const d = document.createElement('details'), sum = document.createElement('summary');
+      d.className = 'note muted';
+      sum.textContent = 'Not in preview';
+      d.append(sum, t.hidden);
+      $('#log').append(d);
+    }
   }
   if (pending) bubble('me', pending);
   $('#result').hidden = PP.isEmpty(PP.current(turns));
@@ -94,7 +103,7 @@ const toPage = async msg => {
   try { return await chrome.tabs.sendMessage(dest.tabId, msg, { frameId: dest.frameId }); }
   catch { return { gone: true }; }
 };
-const GONE = 'That element is no longer on the page. Pick it again to keep previewing.';
+const GONE = 'Element is gone. Pick it again.';
 
 async function send() {
   const request = $('#request').value.trim();
@@ -117,7 +126,7 @@ async function send() {
       for (const k of ['styles', 'words', 'rules', 'keyframes']) change[k] = shown[k];
       before = shown.before;
       const dropped = asked - count(change);
-      if (dropped) hidden.push(`${dropped} detail${dropped > 1 ? 's' : ''} that didn't fit this page (left out)`);
+      if (dropped) hidden.push(`${dropped} left out (doesn't work here)`);
       if (shown.skippedTexts) hidden.push('the new text');
     }
     if (change.notes) hidden.push(change.notes);

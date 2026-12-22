@@ -9,7 +9,7 @@ window.PPCheck = (() => {
 
   function nameOf(el) {
     const t = (el.innerText || el.getAttribute('aria-label') || el.getAttribute('alt') || '').trim().replace(/\s+/g, ' ');
-    return t ? `"${t.length > 28 ? t.slice(0, 27) + '…' : t}"` : `the ${el.localName}${el.classList[0] ? '.' + el.classList[0] : ''}`;
+    return t ? `"${t.length > 20 ? t.slice(0, 19) + '…' : t}"` : `the ${el.localName}${el.classList[0] ? '.' + el.classList[0] : ''}`;
   }
 
   // Text grouped by the block it belongs to. Preview spans (pp-…) come and go, so they never count as a block.
@@ -56,28 +56,28 @@ window.PPCheck = (() => {
 
     const flag = (key, text) => m.flags.set(key, text);
     const cs = getComputedStyle(el), pad = s => parseFloat(cs['padding' + s]);
-    if (changed(pad('Left') - pad('Right'))) flag('padX', `Uneven space inside it: ${px(pad('Left'))} on the left, ${px(pad('Right'))} on the right`);
-    if (changed(pad('Top') - pad('Bottom'))) flag('padY', `Uneven space inside it: ${px(pad('Top'))} on top, ${px(pad('Bottom'))} at the bottom`);
+    if (changed(pad('Left') - pad('Right'))) flag('padX', `Uneven inside: ${px(pad('Left'))} left, ${px(pad('Right'))} right`);
+    if (changed(pad('Top') - pad('Bottom'))) flag('padY', `Uneven inside: ${px(pad('Top'))} top, ${px(pad('Bottom'))} bottom`);
     const { before, after } = m.gaps;
     if (before && after && before.row === after.row && changed(before.size - after.size))
-      flag('gaps', `Uneven space around it: ${px(before.size)} to ${nameOf(before.el)}, ${px(after.size)} to ${nameOf(after.el)}`);
+      flag('gaps', `Uneven gaps: ${px(before.size)} to ${nameOf(before.el)}, ${px(after.size)} to ${nameOf(after.el)}`);
 
     for (const root of [el, ...edited]) {
-      const box = root === el ? me : rectOf(root), whose = root === el ? 'the element' : nameOf(root);
+      const box = root === el ? me : rectOf(root), whose = root === el ? '' : ` ${nameOf(root)}`;
       const inside = [...m.texts].filter(([b]) => root.contains(b)).flatMap(([, r]) => r);
-      if (inside.some(r => r.l < box.l - 1 || r.r > box.r + 1 || r.t < box.t - r.h / 4 || r.b > box.b + r.h / 4)) flag(`out ${edited.indexOf(root)}`, `Text sticks out of ${whose}`);
+      if (inside.some(r => r.l < box.l - 1 || r.r > box.r + 1 || r.t < box.t - r.h / 4 || r.b > box.b + r.h / 4)) flag(`out ${edited.indexOf(root)}`, `Text sticks out${whose && ` of${whose}`}`);
       for (const x of [root, ...root.querySelectorAll('*')]) {
         const s = getComputedStyle(x), hides = v => v === 'hidden' || v === 'clip';
         if (!x.clientWidth || !visible(x) || !x.textContent.trim()) continue;
-        if ((hides(s.overflowX) && x.scrollWidth > x.clientWidth + 1) || (hides(s.overflowY) && x.scrollHeight > x.clientHeight + 2)) { flag(`cut ${edited.indexOf(root)}`, `Some text inside ${whose} is cut off`); break; }
+        if ((hides(s.overflowX) && x.scrollWidth > x.clientWidth + 1) || (hides(s.overflowY) && x.scrollHeight > x.clientHeight + 2)) { flag(`cut ${edited.indexOf(root)}`, `Text cut off${whose && ` in${whose}`}`); break; }
       }
     }
     for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
       const s = getComputedStyle(p), r = rectOf(p), hides = v => v === 'hidden' || v === 'clip';
-      if ((hides(s.overflowX) && (me.l < r.l - 1 || me.r > r.r + 1)) || (hides(s.overflowY) && (me.t < r.t - 1 || me.b > r.b + 1))) { flag('clip', 'Part of it is cut off by the box around it'); break; }
+      if ((hides(s.overflowX) && (me.l < r.l - 1 || me.r > r.r + 1)) || (hides(s.overflowY) && (me.t < r.t - 1 || me.b > r.b + 1))) { flag('clip', 'Cut off by its container'); break; }
     }
     const root = document.documentElement;
-    if (root.scrollWidth > root.clientWidth + 1) flag('sideways', 'The page scrolls sideways');
+    if (root.scrollWidth > root.clientWidth + 1) flag('sideways', 'Page scrolls sideways');
     return m;
   }
 
@@ -93,7 +93,7 @@ window.PPCheck = (() => {
       const a = boxes[i], b = boxes[j];
       if (a.l >= b.r || b.l >= a.r || a.t >= b.b || b.t >= a.b) continue;
       if (list[i][1].some(x => list[j][1].some(y => hit(x, y))))
-        out.set(`${id(list[i][0])}-${id(list[j][0])}`, { text: `Text collides: ${nameOf(list[i][0])} and ${nameOf(list[j][0])}`, mine: el.contains(list[i][0]) || el.contains(list[j][0]) });
+        out.set(`${id(list[i][0])}-${id(list[j][0])}`, { text: `Text collides: ${nameOf(list[i][0])} + ${nameOf(list[j][0])}`, mine: el.contains(list[i][0]) || el.contains(list[j][0]) });
     }
     return out;
   }
@@ -119,15 +119,15 @@ window.PPCheck = (() => {
       const parts = [];
       if (changed(dx)) parts.push(`${px(dx)} ${dx > 0 ? 'right' : 'left'}`);
       if (changed(dy)) parts.push(`${px(dy)} ${dy > 0 ? 'down' : 'up'}`);
-      if (parts.length) say(`Moved ${parts.join(' and ')}`, x);
+      if (parts.length) say(`Moved ${parts.join(', ')}`, x);
       if (changed(dw)) say(`Got ${px(dw)} ${dw > 0 ? 'wider' : 'narrower'}`, x);
       if (changed(dh)) say(`Got ${px(dh)} ${dh > 0 ? 'taller' : 'shorter'}`, x);
     }
-    for (const [what, xs] of moves) found.push({ text: `${what}: ${xs.slice(0, 3).map(nameOf).join(', ')}${xs.length > 3 ? ` and ${xs.length - 3} more` : ''}`, old: false });
+    for (const [what, xs] of moves) found.push({ text: `${what}: ${xs.slice(0, 3).map(nameOf).join(', ')}${xs.length > 3 ? ` +${xs.length - 3}` : ''}`, old: false });
 
     for (const side of ['before', 'after']) {
       const a = was.gaps[side], b = now.gaps[side];
-      if (a && b && a.el === b.el && changed(a.size - b.size)) found.push({ text: `Space to ${nameOf(b.el)} changed: ${px(a.size)} → ${px(b.size)}`, old: false });
+      if (a && b && a.el === b.el && changed(a.size - b.size)) found.push({ text: `Gap to ${nameOf(b.el)}: ${px(a.size)} → ${px(b.size)}`, old: false });
     }
     return found.sort((a, b) => a.old - b.old);
   }

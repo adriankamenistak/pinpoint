@@ -75,22 +75,22 @@ window.__test = async () => {
   check('AI is told about both neighbours', sent.includes('@n1 (left)') && sent.includes('#near2'));
   check('refused style left out', !out.includes('bad') && $('#log .note').textContent.includes('left out'));
   __found = [{ text: 'Moved 4px down: "X"', old: false }, { text: 'Uneven', old: true }]; $('#check').click(); await wait();
-  check('check lists new and old problems', !$('#found').hidden && $('#found b').textContent.includes('caused 1 thing') && $('#found').textContent.includes('Already like this before') && !$('#copy').disabled);
+  check('check lists new and old problems', !$('#found').hidden && $('#found b').textContent.includes('1 to look at') && $('#found').textContent.includes('1 from before') && !$('#copy').disabled);
   __found = []; $('#check').click(); await wait();
-  check('clean check says so', $('#found').textContent.includes('broke nothing'));
+  check('clean check says so', $('#found').textContent.includes('fine'));
   await chrome.storage.local.set({ pp_inspect: true });
   check('buttons wait while picking', $('#check').disabled && $('#undo').disabled);
   await chrome.storage.local.set({ pp_inspect: false });
   $('#undo').click(); await wait();
   check('undo hides the old check', $('#found').hidden);
   check('undo returns to the first change', __toPage.at(-1).change.styles[0].value === 'green' && $('#out').textContent.includes('→ `green`'));
-  for (const [mode, msg] of [['refusal', 'declined'], ['schema', 'unusable'], ['badjson', 'unusable'], ['401', 'rejected']]) {
+  for (const [mode, msg] of [['refusal', 'declined'], ['schema', 'Unusable'], ['badjson', 'Unusable'], ['401', 'rejected']]) {
     await ask('keep me', mode, A('red'));
     check(mode + ' explains itself, keeps the request', $('#status').textContent.includes(msg) && $('#request').value === 'keep me' && !$('#gen').disabled && $('#log').children.length === 2);
   }
   for (const mode of ['restarted', 'continued']) { await ask('x', mode, A(mode)); check('fallback ' + mode, $('#log .ai:last-of-type').textContent === 'Now ' + mode); }
   __gone = true; await ask('x', 'ok', A('blue')); __gone = false;
-  check('gone element is explained', $('#status').textContent.includes('no longer on the page'));
+  check('gone element is explained', $('#status').textContent.includes('gone'));
   await ask('slow', 'hang'); check('busy while thinking', $('#gen').disabled && $('#undo').disabled);
   await pick(8);
   check('new pick resets the chat', !$('#log').children.length && !$('#gen').disabled && $('#status').textContent === '' && $('#result').hidden);

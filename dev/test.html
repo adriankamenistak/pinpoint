@@ -95,9 +95,9 @@ window.__test = async () => {
   ask(change([['padding', '20px 8px']])); let f = find();
   check('growing taller moves what is below, despite transitions', has(f, 'Moved 24px down: "Caption"') && !f.some(x => x.text.includes('"Two"')));
   ask(change([['margin-right', '15px']])); f = find();
-  check('uneven spacing found', has(f, 'Uneven space around it: 10px to "One", 25px to "Three"') && has(f, 'Space to "Three" changed: 10px → 25px') && has(f, 'Moved 15px right: "Three"'));
-  ask(change([['padding-left', '20px']])); check('uneven inside found', has(find(), '20px on the left, 8px on the right'));
-  ask(change([['position', 'relative'], ['left', '88px']])); check('colliding text found', has(find(), 'Text collides: "Two" and "Three"'));
+  check('uneven spacing found', has(f, 'Uneven gaps: 10px to "One", 25px to "Three"') && has(f, 'Gap to "Three": 10px → 25px') && has(f, 'Moved 15px right: "Three"'));
+  ask(change([['padding-left', '20px']])); check('uneven inside found', has(find(), '20px left, 8px right'));
+  ask(change([['position', 'relative'], ['left', '88px']])); check('colliding text found', has(find(), 'Text collides: "Two" + "Three"'));
   ask(change([['width', '10px'], ['padding', '0']])); check('text sticking out found', has(find(), 'sticks out'));
   ask(change([['width', '10px'], ['overflow', 'hidden']])); check('cut off text found', has(find(), 'cut off'));
   ask(change([], null, { words: [{ in: '&', name: 'pp-w', text: 'Two' }], rules: [{ selector: '& .pp-w', styles: css([['animation', 'pp-m 1s infinite']]) }], keyframes: [{ name: 'pp-m', frames: [{ at: 'to', styles: css([['opacity', '0']]) }] }] }));
@@ -117,7 +117,7 @@ window.__test = async () => {
   ask({ type: 'pp:clear' });
   check('neighbours fully restored', row.innerHTML === laid);
   two.style.marginRight = '15px'; await pick(two);
-  check('old problems are marked as old', has(find(), 'Uneven space around it', true));
+  check('old problems are marked as old', has(find(), 'Uneven gaps', true));
   two.removeAttribute('style'); check('check leaves the page as it was', row.innerHTML === laid);
   row.remove();
   const html = (await pick(document.querySelector('.field'))).html;

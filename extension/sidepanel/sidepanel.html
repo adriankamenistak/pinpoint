@@ -9,7 +9,7 @@
 <body>
   <header>
     <button id="pick" class="primary">Pick element</button>
-    <button id="check" title="Check whether anything moved, collides or has uneven spacing" disabled>Check</button>
+    <button id="check" title="Did anything move, collide or get uneven?" disabled>Check</button>
     <button id="undo" disabled>Undo</button>
     <button id="copy" disabled>Copy prompt</button>
   </header>
@@ -23,12 +23,12 @@
         <button id="saveKey" class="primary">Save key</button>
         <button id="clearKey">Remove</button>
       </div>
-      <p class="muted">Stored only in this browser and sent only to api.anthropic.com.</p>
-      <button id="signIn" disabled>Sign in with a Pinpoint account (coming soon)</button>
+      <p class="muted">Stays in this browser. Sent only to Anthropic.</p>
+      <button id="signIn" disabled>Sign in (coming soon)</button>
     </div>
   </details>
 
-  <p id="empty" class="muted">Click <b>Pick element</b>, then click anything on the page. Esc cancels.</p>
+  <p id="empty" class="muted">Click <b>Pick element</b>, then click the page.</p>
 
   <main id="main" hidden>
     <section id="found" class="card" role="status" hidden></section>
@@ -43,14 +43,14 @@
     <p id="status" class="muted" role="status"></p>
 
     <label for="request">What should change?</label>
-    <textarea id="request" rows="3" placeholder="e.g. make this button bigger and green"></textarea>
+    <textarea id="request" rows="3" placeholder="bigger and green"></textarea>
     <div class="row">
       <button id="gen" class="primary">Change it</button>
     </div>
 
     <section id="result" hidden>
       <details>
-        <summary>What will be sent</summary>
+        <summary>Prompt</summary>
         <pre id="out" class="mono"></pre>
       </details>
     </section>
