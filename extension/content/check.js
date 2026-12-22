@@ -38,7 +38,7 @@ window.PPCheck = (() => {
     return row ? { row, size: Math.max(b.l - a.r, a.l - b.r) } : { row, size: Math.max(b.t - a.b, a.t - b.b) };
   }
 
-  function measure(el) {
+  function measure(el, edited = []) {
     const me = rectOf(el), m = { me, boxes: new Map(), gaps: {}, flags: new Map() };
     // shortcut: at most 5000 elements, raise it if huge pages miss something.
     for (const x of [...document.body.querySelectorAll('*')].slice(0, 5000)) {
@@ -62,12 +62,15 @@ window.PPCheck = (() => {
     if (before && after && before.row === after.row && changed(before.size - after.size))
       flag('gaps', `Uneven space around it: ${px(before.size)} to ${nameOf(before.el)}, ${px(after.size)} to ${nameOf(after.el)}`);
 
-    const inside = [...m.texts].filter(([b]) => el.contains(b)).flatMap(([, r]) => r);
-    if (inside.some(r => r.l < me.l - 1 || r.r > me.r + 1 || r.t < me.t - r.h / 4 || r.b > me.b + r.h / 4)) flag('out', 'Text sticks out of the element');
-    for (const x of [el, ...el.querySelectorAll('*')]) {
-      const s = getComputedStyle(x), hides = v => v === 'hidden' || v === 'clip';
-      if (!x.clientWidth || !visible(x) || !x.textContent.trim()) continue;
-      if ((hides(s.overflowX) && x.scrollWidth > x.clientWidth + 1) || (hides(s.overflowY) && x.scrollHeight > x.clientHeight + 2)) { flag('cut', 'Some text inside it is cut off'); break; }
+    for (const root of [el, ...edited]) {
+      const box = root === el ? me : rectOf(root), whose = root === el ? 'the element' : nameOf(root);
+      const inside = [...m.texts].filter(([b]) => root.contains(b)).flatMap(([, r]) => r);
+      if (inside.some(r => r.l < box.l - 1 || r.r > box.r + 1 || r.t < box.t - r.h / 4 || r.b > box.b + r.h / 4)) flag(`out ${edited.indexOf(root)}`, `Text sticks out of ${whose}`);
+      for (const x of [root, ...root.querySelectorAll('*')]) {
+        const s = getComputedStyle(x), hides = v => v === 'hidden' || v === 'clip';
+        if (!x.clientWidth || !visible(x) || !x.textContent.trim()) continue;
+        if ((hides(s.overflowX) && x.scrollWidth > x.clientWidth + 1) || (hides(s.overflowY) && x.scrollHeight > x.clientHeight + 2)) { flag(`cut ${edited.indexOf(root)}`, `Some text inside ${whose} is cut off`); break; }
+      }
     }
     for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
       const s = getComputedStyle(p), r = rectOf(p), hides = v => v === 'hidden' || v === 'clip';
@@ -96,7 +99,7 @@ window.PPCheck = (() => {
   }
 
   // Returns [{ text, old }]. old: it was already like that before the change.
-  function compare(was, now, el) {
+  function compare(was, now, el, edited = []) {
     const found = [], moves = new Map(), shift = new Map();
     const hits = collisions(now, el), oldHits = collisions(was, el);
     for (const [k, h] of hits) if (!oldHits.has(k)) found.push({ text: h.text, old: false }); else if (h.mine) found.push({ text: h.text, old: true });
@@ -104,6 +107,7 @@ window.PPCheck = (() => {
 
     const say = (what, x) => moves.set(what, [...(moves.get(what) || []), x]);
     for (const [x, a] of was.boxes) {
+      if (edited.some(e => e.contains(x))) continue;
       const b = now.boxes.get(x);
       if (!b) { say('Disappeared', x); continue; }
       const dx = b.l - a.l, dy = b.t - a.t, dw = b.w - a.w, dh = b.h - a.h;

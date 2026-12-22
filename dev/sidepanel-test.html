@@ -19,7 +19,7 @@ window.chrome = {
       window.__toPage.push({ tabId, frameId, ...m });
       if (window.__gone) throw new Error('Receiving end does not exist.');
       if (m.type === 'pp:check') return { found: window.__found };
-      return m.type === 'pp:preview' ? { ...m.change, styles: m.change.styles.filter(x => x.property !== 'bad'), textShown: true, before: { color: 'black' } } : {};
+      return m.type === 'pp:preview' ? { ...m.change, styles: m.change.styles.filter(x => x.property !== 'bad'), skippedTexts: 0, before: { color: 'black' } } : {};
     }
   }
 };
@@ -55,10 +55,10 @@ window.fetch = async (url, init) => {
 window.__test = async () => {
   const ok = [], check = (name, v) => { ok.push(`${v ? 'ok  ' : 'FAIL'} ${name}`); };
   const $ = s => document.querySelector(s), wait = () => new Promise(r => setTimeout(r, 60));
-  const data = { selector: '#b', label: 'button#b', size: { w: 90, h: 30 }, vp: { w: 1200, name: 'Desktop' }, html: '<button id="b">Buy</button>', computed: { color: 'black' }, text: 'Buy', hint: {}, page: 'http://localhost/', rect: null };
+  const data = { selector: '#b', label: 'button#b', size: { w: 90, h: 30 }, vp: { w: 1200, name: 'Desktop' }, html: '<button id="b">Buy</button>', computed: { color: 'black' }, text: 'Buy', hint: {}, page: 'http://localhost/', rect: null, nearby: [1, 2].map(i => ({ ref: 'n' + i, where: 'left', selector: '#near' + i, label: 'a', size: { w: 1, h: 1 }, html: '<a>', computed: {}, hint: {} })) };
   const pick = async (tab = 7) => { __emit({ type: 'pp:captured', data }, { tab: { id: tab }, frameId: 3 }); await wait(); };
   const ask = async (t, mode, answer) => { __mode = mode; __answer = answer; $('#request').value = t; $('#gen').click(); await wait(); };
-  const A = (value, extra) => ({ reply: 'Now ' + value, styles: [{ property: 'color', value }], words: [], rules: [], keyframes: [], text: null, notes: null, ...extra });
+  const A = (value, extra) => ({ reply: 'Now ' + value, styles: [{ property: 'color', value }], words: [], rules: [], keyframes: [], texts: [], notes: null, ...extra });
   await chrome.storage.local.set({ pp_api_key: 'test' }); await pick();
   check('ready, nothing to send yet', !$('#gen').disabled && $('#result').hidden && $('#undo').disabled && $('#copy').disabled && !$('#check').disabled);
   await ask('make it green', 'ok', A('green'));
@@ -66,11 +66,13 @@ window.__test = async () => {
   check('request uses the schema', body.output_config.format.type === 'json_schema' && body.messages.length === 1);
   check('preview went to the right tab and frame', __toPage.at(-1).tabId === 7 && __toPage.at(-1).frameId === 3 && __toPage.at(-1).change.styles[0].value === 'green');
   check('reply shown, box emptied', $('#log .ai').textContent === 'Now green' && $('#request').value === '');
-  await ask('a bit darker', 'ok', A('darkgreen', { words: [{ name: 'pp-w', text: 'Buy' }], rules: [{ selector: '& .pp-w', styles: [{ property: 'animation', value: 'pp-g 1s' }] }], keyframes: [{ name: 'pp-g', frames: [{ at: '50%', styles: [{ property: 'opacity', value: '0' }] }] }], notes: 'add a hover state', styles: [{ property: 'color', value: 'darkgreen' }, { property: 'bad', value: 'x' }] }));
+  await ask('a bit darker', 'ok', A('darkgreen', { words: [{ in: '&', name: 'pp-w', text: 'Buy' }], texts: [{ in: '@n1', text: 'Hi' }], rules: [{ selector: '@n1:hover', styles: [{ property: 'color', value: 'red' }] }, { selector: '& .pp-w', styles: [{ property: 'animation', value: 'pp-g 1s' }] }], keyframes: [{ name: 'pp-g', frames: [{ at: '50%', styles: [{ property: 'opacity', value: '0' }] }] }], notes: 'add a hover state', styles: [{ property: 'color', value: 'darkgreen' }, { property: 'bad', value: 'x' }] }));
   const sent = __calls.at(-1).body.messages[0].content.at(-1).text, out = $('#out').textContent;
   check('second turn carries history', sent.includes('- make it green') && sent.includes('"value":"green"'));
   check('task has before, after, words, notes', out.includes('`black` → `darkgreen`') && out.includes('> make it green') && out.includes('add a hover state'));
   check('task has words, rules and animation', out.includes('Wrap the words "Buy"') && out.includes('& .pp-w { animation: pp-g 1s; }') && out.includes('50% { opacity: 0; }'));
+  check('task lists only the neighbour that changes', out.includes('change 2 UI elements') && out.includes('Text in `@n1`: "Hi"') && out.includes('@n1:hover { color: red; }') && out.includes('#near1') && !out.includes('#near2'));
+  check('AI is told about both neighbours', sent.includes('@n1 (left)') && sent.includes('#near2'));
   check('refused style left out', !out.includes('bad') && $('#log .note').textContent.includes('left out'));
   __found = [{ text: 'Moved 4px down: "X"', old: false }, { text: 'Uneven', old: true }]; $('#check').click(); await wait();
   check('check lists new and old problems', !$('#found').hidden && $('#found b').textContent.includes('caused 1 thing') && $('#found').textContent.includes('Already like this before') && !$('#copy').disabled);

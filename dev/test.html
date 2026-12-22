@@ -39,13 +39,13 @@ window.__test = async () => {
   const app = document.querySelector('#app'), original = app.innerHTML;
   const [first, btn] = document.querySelectorAll('.btn');
   const css = l => l.map(([property, value]) => ({ property, value }));
-  const change = (styles, text = null, more) => ({ type: 'pp:preview', change: { styles: css(styles), words: [], rules: [], keyframes: [], text, notes: null, ...more } });
+  const change = (styles, text = null, more) => ({ type: 'pp:preview', change: { styles: css(styles), words: [], rules: [], keyframes: [], texts: text === null ? [] : [{ in: '&', text }], notes: null, ...more } });
 
   await pick(btn);
   let a = ask(change([['background-color', 'green'], ['font-size', '20px']], 'Go'));
   check('styles and text shown', getComputedStyle(btn).backgroundColor === 'rgb(0, 128, 0)' && btn.textContent === 'Go');
   check('other button untouched', getComputedStyle(first).backgroundColor === 'rgb(37, 99, 235)' && first.textContent === 'Buy now');
-  check('before values', a.before['background-color'] === 'rgb(37, 99, 235)' && a.textShown);
+  check('before values', a.before['background-color'] === 'rgb(37, 99, 235)' && !a.skippedTexts);
   a = ask(change([['background-color', 'red']]));
   check('next change replaces the last', getComputedStyle(btn).fontSize !== '20px' && btn.textContent === 'Learn more');
   check('before stays the original', a.before['background-color'] === 'rgb(37, 99, 235)');
@@ -61,10 +61,10 @@ window.__test = async () => {
   check('new pick clears the old element', app.innerHTML === original);
   const mixed = document.querySelector('.mixed');
   await pick(mixed);
-  check('mixed content keeps its text', ask(change([], 'X')).textShown === false && mixed.innerHTML === 'Read <b>this</b>');
+  check('mixed content keeps its text', ask(change([], 'X')).skippedTexts === 1 && mixed.innerHTML === 'Read <b>this</b>');
   const link = mixed.querySelector('b'), node = mixed.firstChild, sheets = document.adoptedStyleSheets.length;
   a = ask(change([['color', 'red'], ['animation', 'pp-glow 1s infinite']], null, {
-    words: [{ name: 'pp-w', text: 'Read' }, { name: 'pp-x', text: 'ea' }, { name: 'pp-no', text: 'missing' }, { name: 'btn', text: 'this' }],
+    words: [{ in: '&', name: 'pp-w', text: 'Read' }, { in: '&', name: 'pp-x', text: 'ea' }, { in: '&', name: 'pp-no', text: 'missing' }, { in: '&', name: 'btn', text: 'this' }],
     rules: [
       { selector: '& b', styles: css([['text-decoration-line', 'underline']]) }, { selector: '& .pp-w', styles: css([['font-size', '30px']]) },
       { selector: '&:hover', styles: css([['opacity', '0.5']]) }, { selector: 'h1', styles: css([['color', 'red']]) }, { selector: '& ~ *', styles: css([['color', 'red']]) },
@@ -100,9 +100,22 @@ window.__test = async () => {
   ask(change([['position', 'relative'], ['left', '88px']])); check('colliding text found', has(find(), 'Text collides: "Two" and "Three"'));
   ask(change([['width', '10px'], ['padding', '0']])); check('text sticking out found', has(find(), 'sticks out'));
   ask(change([['width', '10px'], ['overflow', 'hidden']])); check('cut off text found', has(find(), 'cut off'));
-  ask(change([], null, { words: [{ name: 'pp-w', text: 'Two' }], rules: [{ selector: '& .pp-w', styles: css([['animation', 'pp-m 1s infinite']]) }], keyframes: [{ name: 'pp-m', frames: [{ at: 'to', styles: css([['opacity', '0']]) }] }] }));
+  ask(change([], null, { words: [{ in: '&', name: 'pp-w', text: 'Two' }], rules: [{ selector: '& .pp-w', styles: css([['animation', 'pp-m 1s infinite']]) }], keyframes: [{ name: 'pp-m', frames: [{ at: 'to', styles: css([['opacity', '0']]) }] }] }));
   check('styled words are not a layout problem, and stay on', find().length === 0 && !!two.querySelector('.pp-w'));
   ask({ type: 'pp:clear' });
+  const { nearby } = await pick(two), ref = t => '@' + nearby.find(n => n.html.includes(t) && n.where !== 'contains it').ref, [one, , three] = row.querySelectorAll('.c');
+  check('neighbours are listed with their place', nearby.find(n => n.html.includes('>One<')).where === 'left' && nearby.find(n => n.html.includes('>Three<')).where === 'right' && nearby.some(n => n.where === 'contains it') && nearby.find(n => n.html.includes('Caption')).where === 'below');
+  check('typed values of neighbours never leave', !JSON.stringify(nearby).includes('secret-password'));
+  a = ask(change([], null, {
+    texts: [{ in: ref('>Three<'), text: 'Drei' }, { in: '@n99', text: 'x' }], words: [{ in: ref('>One<'), name: 'pp-o', text: 'ne' }],
+    rules: [{ selector: ref('>Three<'), styles: css([['outline-style', 'solid'], ['height', '60px']]) }, { selector: `${ref('>One<')} .pp-o`, styles: css([['font-size', '30px']]) }, { selector: '@n99', styles: css([['color', 'red']]) }, { selector: `${ref('>One<')}, @n2`, styles: css([['color', 'red']]) }]
+  }));
+  check('neighbours change, the picked one does not', getComputedStyle(three).outlineStyle === 'solid' && three.textContent === 'Drei' && getComputedStyle(one.querySelector('.pp-o')).fontSize === '30px' && getComputedStyle(two).outlineStyle === 'none');
+  check('unknown and mixed refs refused', a.rules.length === 2 && a.skippedTexts === 1 && a.words.length === 1);
+  f = find();
+  check('check ignores what was changed on purpose', has(f, '"Caption"') && !f.some(x => /(wider|taller).*"(Drei|One)"/.test(x.text)));
+  ask({ type: 'pp:clear' });
+  check('neighbours fully restored', row.innerHTML === laid);
   two.style.marginRight = '15px'; await pick(two);
   check('old problems are marked as old', has(find(), 'Uneven space around it', true));
   two.removeAttribute('style'); check('check leaves the page as it was', row.innerHTML === laid);

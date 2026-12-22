@@ -27,18 +27,17 @@ window.AI = (() => {
   }
 
   // The whole visible change so far, as data. The page applies it; nothing here is ever run as code.
-  const nullable = { type: ['string', 'null'] };
   const obj = properties => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
   const str = { type: 'string' }, list = fields => ({ type: 'array', items: obj(fields) });
   const css = list({ property: str, value: str });
   const SCHEMA = obj({
     reply: str,
     styles: css,
-    words: list({ name: str, text: str }),
+    words: list({ in: str, name: str, text: str }),
     rules: list({ selector: str, styles: css }),
     keyframes: list({ name: str, frames: list({ at: str, styles: css }) }),
-    text: nullable,
-    notes: nullable
+    texts: list({ in: str, text: str }),
+    notes: { type: ['string', 'null'] }
   });
 
   // Streamed so long answers don't time out, but only parsed once complete: half a change is useless.

@@ -118,7 +118,7 @@ async function send() {
       before = shown.before;
       const dropped = asked - count(change);
       if (dropped) hidden.push(`${dropped} detail${dropped > 1 ? 's' : ''} that didn't fit this page (left out)`);
-      if (!shown.textShown) hidden.push('the new text');
+      if (shown.skippedTexts) hidden.push('the new text');
     }
     if (change.notes) hidden.push(change.notes);
     turns.push({ request, reply, change, hidden: hidden.join('; ') });
