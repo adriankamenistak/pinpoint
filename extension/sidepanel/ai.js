@@ -29,9 +29,14 @@ window.AI = (() => {
   // The whole visible change so far, as data. The page applies it; nothing here is ever run as code.
   const nullable = { type: ['string', 'null'] };
   const obj = properties => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
+  const str = { type: 'string' }, list = fields => ({ type: 'array', items: obj(fields) });
+  const css = list({ property: str, value: str });
   const SCHEMA = obj({
-    reply: { type: 'string' },
-    styles: { type: 'array', items: obj({ property: { type: 'string' }, value: { type: 'string' } }) },
+    reply: str,
+    styles: css,
+    words: list({ name: str, text: str }),
+    rules: list({ selector: str, styles: css }),
+    keyframes: list({ name: str, frames: list({ at: str, styles: css }) }),
     text: nullable,
     notes: nullable
   });
@@ -43,7 +48,7 @@ window.AI = (() => {
       method: 'POST', headers: t.headers, signal,
       body: JSON.stringify({
         model: MODEL,
-        max_tokens: 8000,
+        max_tokens: 16000,
         stream: true,
         output_config: { effort: 'low', format: { type: 'json_schema', schema: SCHEMA } }, // small edits, no deep reasoning
         fallbacks: 'default',

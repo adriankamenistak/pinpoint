@@ -57,9 +57,8 @@ function render(pending) {
     if (t.hidden) bubble('note muted', `Not shown in the preview: ${t.hidden}`);
   }
   if (pending) bubble('me', pending);
-  const { styles, text, notes } = PP.current(turns);
   $('#undo').disabled = !turns.length || !!abort;
-  $('#result').hidden = !(styles.length || text !== null || notes);
+  $('#result').hidden = PP.isEmpty(PP.current(turns));
   $('#out').textContent = $('#result').hidden ? '' : PP.buildPrompt(cap, turns, before);
 }
 
@@ -85,11 +84,13 @@ async function send() {
     if (abort !== mine) return; // another element was picked meanwhile
     const hidden = [];
     if (!shown.gone) {
-      // Drop what the page refused (invalid CSS, links), so it never reaches the coding agent either.
-      const dropped = change.styles.length - shown.styles.length;
-      change.styles = shown.styles;
+      // Keep only what the page accepted (no invalid CSS, no links), so nothing else reaches the coding agent.
+      const count = c => c.styles.length + c.words.length + [...c.rules, ...c.keyframes.flatMap(k => k.frames)].reduce((n, x) => n + x.styles.length, 0);
+      const asked = count(change);
+      for (const k of ['styles', 'words', 'rules', 'keyframes']) change[k] = shown[k];
       before = shown.before;
-      if (dropped) hidden.push(`${dropped} style${dropped > 1 ? 's' : ''} the browser can't use (left out)`);
+      const dropped = asked - count(change);
+      if (dropped) hidden.push(`${dropped} detail${dropped > 1 ? 's' : ''} that didn't fit this page (left out)`);
       if (!shown.textShown) hidden.push('the new text');
     }
     if (change.notes) hidden.push(change.notes);

@@ -37,7 +37,8 @@ window.__test = async () => {
   };
   const app = document.querySelector('#app'), original = app.innerHTML;
   const [first, btn] = document.querySelectorAll('.btn');
-  const change = (styles, text = null) => ({ type: 'pp:preview', change: { styles: styles.map(([property, value]) => ({ property, value })), text, notes: null } });
+  const css = l => l.map(([property, value]) => ({ property, value }));
+  const change = (styles, text = null, more) => ({ type: 'pp:preview', change: { styles: css(styles), words: [], rules: [], keyframes: [], text, notes: null, ...more } });
 
   await pick(btn);
   let a = ask(change([['background-color', 'green'], ['font-size', '20px']], 'Go'));
@@ -60,6 +61,25 @@ window.__test = async () => {
   const mixed = document.querySelector('.mixed');
   await pick(mixed);
   check('mixed content keeps its text', ask(change([], 'X')).textShown === false && mixed.innerHTML === 'Read <b>this</b>');
+  const link = mixed.querySelector('b'), node = mixed.firstChild, sheets = document.adoptedStyleSheets.length;
+  a = ask(change([['color', 'red'], ['animation', 'pp-glow 1s infinite']], null, {
+    words: [{ name: 'pp-w', text: 'Read' }, { name: 'pp-x', text: 'ea' }, { name: 'pp-no', text: 'missing' }, { name: 'btn', text: 'this' }],
+    rules: [
+      { selector: '& b', styles: css([['text-decoration-line', 'underline']]) }, { selector: '& .pp-w', styles: css([['font-size', '30px']]) },
+      { selector: '&:hover', styles: css([['opacity', '0.5']]) }, { selector: 'h1', styles: css([['color', 'red']]) }, { selector: '& ~ *', styles: css([['color', 'red']]) },
+      { selector: 'b{background:url(x)}/*', styles: css([['color', 'red']]) }, { selector: '&[', styles: css([['color', 'red']]) }, { selector: '& b', styles: css([['background', 'url(x)']]) }
+    ],
+    keyframes: [{ name: 'pp-glow', frames: [{ at: 'from', styles: css([['color', 'orange']]) }, { at: 'to', styles: css([['color', 'orange']]) }, { at: 'x{}', styles: css([['color', 'red']]) }] },
+      { name: 'theirs', frames: [{ at: 'to', styles: css([['color', 'red']]) }] }]
+  }));
+  await new Promise(r => setTimeout(r, 60));
+  check('single words styled', getComputedStyle(mixed.querySelector('.pp-w')).fontSize === '30px' && mixed.textContent === 'Read this');
+  check('inner tag styled', getComputedStyle(link).textDecorationLine === 'underline');
+  check('animation beats the previewed color', getComputedStyle(mixed).color === 'rgb(255, 165, 0)');
+  check('nothing outside the element changes', getComputedStyle(document.querySelector('h1')).color === 'rgb(0, 0, 0)' && getComputedStyle(document.querySelector('.field')).color === 'rgb(0, 0, 0)');
+  check('bad rules, names and words refused', a.rules.length === 5 && a.words.length === 2 && a.keyframes.length === 1 && a.keyframes[0].frames.length === 2 && ![...document.adoptedStyleSheets.at(-1).cssRules].some(x => x.cssText.includes('url')));
+  ask({ type: 'pp:clear' });
+  check('words and styles fully removed', app.innerHTML === original && mixed.firstChild === node && document.adoptedStyleSheets.length === sheets - 1);
   const html = (await pick(document.querySelector('.field'))).html;
   check('typed values never leave', !html.includes('secret-password'));
   await pick(btn); btn.remove();

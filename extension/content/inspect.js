@@ -64,7 +64,7 @@
       else if (n.localName === 'input' || n.localName === 'textarea') { n.removeAttribute('value'); if (n.localName === 'textarea') n.textContent = ''; }
     });
     let h = c.outerHTML.replace(/\s*\n\s*/g, '\n').trim();
-    if (h.length > 900) { h = h.slice(0, 900); h = h.slice(0, h.lastIndexOf('>') + 1) + '\n<!-- …truncated -->'; }
+    if (h.length > 4000) { h = h.slice(0, 4000); h = h.slice(0, h.lastIndexOf('>') + 1) + '\n<!-- …truncated -->'; }
     return h;
   }
   function readHint(el) {
@@ -94,36 +94,112 @@
     };
   }
 
-  /* ─── live preview: temporary changes on the captured element only ─── */
-  let target = null; // { el, style: original style attribute, text: original text, before: {prop: value} }
+  /* ─── live preview: temporary changes on the captured element and what is inside it ─── */
+  const LIVE = 'data-pp-live';
+  let target = null; // { el, text: original text, before: {prop: value}, wrapped: [{ node, parts }] }
   let last = null;   // change currently shown, so a cancelled pick can bring it back
+  let sheet = null;
 
-  // Text is only previewed when it is one plain text node: replacing anything else can break React.
+  // Text is only replaced when it is one plain text node: replacing anything else can break React.
   const textNode = el => (el.childNodes.length === 1 && el.firstChild.nodeType === 3 ? el.firstChild : null);
-  // The values come from an AI that read page content, so nothing that could load a URL gets through.
-  const safe = (p, v) => !/url\(|image-set\(|src\(|\\/i.test(v) && CSS.supports(p, v);
+
+  // Everything below comes from an AI that read page content, so it is built piece by piece through the
+  // CSS object model: a value can't smuggle in extra rules, and nothing that could load a URL gets through.
+  const safe = s => !/url\(|image-set\(|src\(|\\/i.test(s.value) && CSS.supports(s.property, s.value);
+  const add = (parent, css) => parent.cssRules[parent.insertRule(css, parent.cssRules.length)];
+
+  function buildSheet({ styles, rules, keyframes }) {
+    const out = { styles: styles.filter(safe), rules: [], keyframes: [] };
+    sheet = new CSSStyleSheet();
+    const animated = new Set();
+    for (const k of keyframes) {
+      // The prefix keeps us from redefining an animation the page already uses.
+      if (!/^pp-[\w-]+$/.test(k.name)) continue;
+      const kf = add(sheet, `@keyframes ${k.name} {}`), frames = [];
+      for (const f of k.frames) {
+        const ok = f.styles.filter(safe);
+        if (!/^(from|to|\d+(\.\d+)?%)$/.test(f.at) || !ok.length) continue;
+        kf.appendRule(`${f.at} {}`);
+        const st = kf.cssRules[kf.cssRules.length - 1].style;
+        for (const s of ok) st.setProperty(s.property, s.value);
+        for (const p of st) animated.add(p);
+        frames.push({ at: f.at, styles: ok });
+      }
+      if (frames.length) out.keyframes.push({ name: k.name, frames });
+    }
+    // @scope: no selector can match outside the element. @layer: our !important beats the page's own.
+    const scope = add(add(sheet, '@layer pinpoint {}'), `@scope ([${LIVE}]) {}`);
+    const fill = (selector, list) => {
+      const { style } = add(scope, `${selector} {}`);
+      for (const s of list) style.setProperty(s.property, s.value, 'important');
+      // !important would also beat the animation, so animated properties go without it.
+      for (const p of [...style]) if (animated.has(p)) style.setProperty(p, style.getPropertyValue(p));
+    };
+    fill(':scope', out.styles);
+    for (const rule of rules) {
+      const ok = rule.styles.filter(safe);
+      if (/[{}@;\\]|\/\*/.test(rule.selector) || !ok.length) continue;
+      try { fill(rule.selector.replaceAll('&', ':scope'), ok); } catch { continue; } // invalid selector
+      out.rules.push({ selector: rule.selector, styles: ok });
+    }
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    return out;
+  }
+
+  // Wraps every occurrence of some words in <span class="name">, so CSS can reach them.
+  // shortcut: words split across tags are not found, handle them if people ask for it.
+  function wrapWords({ name, text }) {
+    if (!/^pp-[\w-]+$/.test(name) || !text.trim()) return false;
+    const walk = document.createTreeWalker(target.el, NodeFilter.SHOW_TEXT), nodes = [];
+    while (walk.nextNode()) {
+      const n = walk.currentNode;
+      if (n.nodeValue.includes(text) && !n.parentElement.closest('script,style,textarea,svg')) nodes.push(n);
+    }
+    for (const node of nodes) {
+      const parts = node.nodeValue.split(text).flatMap((t, i) => {
+        const span = document.createElement('span');
+        span.className = name;
+        span.textContent = text;
+        return i ? [span, document.createTextNode(t)] : [document.createTextNode(t)];
+      });
+      node.replaceWith(...parts);
+      target.wrapped.push({ node, parts });
+    }
+    return nodes.length > 0;
+  }
 
   function restore() {
+    if (sheet) document.adoptedStyleSheets = document.adoptedStyleSheets.filter(x => x !== sheet);
+    sheet = null;
     if (!target) return;
-    const { el, style, text } = target, n = textNode(el);
-    if (style === null) el.removeAttribute('style'); else el.setAttribute('style', style);
-    if (n && text !== null && n.nodeValue !== text) n.nodeValue = text;
+    // Newest first: a later word can sit inside a piece an earlier one created. The page gets its own nodes back.
+    for (const { node, parts } of target.wrapped.reverse()) {
+      if (!parts[0].isConnected) continue;
+      parts[0].replaceWith(node);
+      parts.slice(1).forEach(p => p.remove());
+    }
+    target.wrapped = [];
+    target.el.removeAttribute(LIVE);
+    const n = textNode(target.el);
+    if (n && target.text !== null && n.nodeValue !== target.text) n.nodeValue = target.text;
   }
   // `change` is always the complete set, so every call starts again from the original element.
+  // Answers with the part of the change that is really on screen.
   function preview(change) {
     if (!target?.el.isConnected) return { gone: true };
     restore();
     last = change;
     const { el, before } = target, cs = getComputedStyle(el);
-    const styles = change.styles.filter(s => safe(s.property, s.value));
-    for (const s of styles) before[s.property] ??= cs.getPropertyValue(s.property);
-    for (const s of styles) el.style.setProperty(s.property, s.value, 'important');
+    for (const s of change.styles) before[s.property] ??= cs.getPropertyValue(s.property);
     const n = textNode(el), textShown = change.text === null || !!n;
     if (n && change.text !== null) n.nodeValue = change.text;
-    return { styles, textShown, before: { ...before } };
+    const words = change.words.filter(wrapWords);
+    const css = buildSheet(change);
+    el.setAttribute(LIVE, '');
+    return { ...css, words, textShown, before: { ...before } };
   }
   function setTarget(el) {
-    target = { el, style: el.getAttribute('style'), text: textNode(el)?.nodeValue ?? null, before: {} };
+    target = { el, text: textNode(el)?.nodeValue ?? null, before: {}, wrapped: [] };
     last = null;
   }
   chrome.runtime.onMessage.addListener((m, _sender, reply) => {

@@ -18,7 +18,7 @@ window.chrome = {
     sendMessage: async (tabId, m, { frameId }) => {
       window.__toPage.push({ tabId, frameId, ...m });
       if (window.__gone) throw new Error('Receiving end does not exist.');
-      return m.type === 'pp:preview' ? { styles: m.change.styles.filter(x => x.property !== 'bad'), textShown: true, before: { color: 'black' } } : {};
+      return m.type === 'pp:preview' ? { ...m.change, styles: m.change.styles.filter(x => x.property !== 'bad'), textShown: true, before: { color: 'black' } } : {};
     }
   }
 };
@@ -57,7 +57,7 @@ window.__test = async () => {
   const data = { selector: '#b', label: 'button#b', size: { w: 90, h: 30 }, vp: { w: 1200, name: 'Desktop' }, html: '<button id="b">Buy</button>', computed: { color: 'black' }, text: 'Buy', hint: {}, page: 'http://localhost/', rect: null };
   const pick = async (tab = 7) => { __emit({ type: 'pp:captured', data }, { tab: { id: tab }, frameId: 3 }); await wait(); };
   const ask = async (t, mode, answer) => { __mode = mode; __answer = answer; $('#request').value = t; $('#gen').click(); await wait(); };
-  const A = (value, extra) => ({ reply: 'Now ' + value, styles: [{ property: 'color', value }], text: null, notes: null, ...extra });
+  const A = (value, extra) => ({ reply: 'Now ' + value, styles: [{ property: 'color', value }], words: [], rules: [], keyframes: [], text: null, notes: null, ...extra });
   await chrome.storage.local.set({ pp_api_key: 'test' }); await pick();
   check('ready, nothing to send yet', !$('#gen').disabled && $('#result').hidden && $('#undo').disabled);
   await ask('make it green', 'ok', A('green'));
@@ -65,10 +65,11 @@ window.__test = async () => {
   check('request uses the schema', body.output_config.format.type === 'json_schema' && body.messages.length === 1);
   check('preview went to the right tab and frame', __toPage.at(-1).tabId === 7 && __toPage.at(-1).frameId === 3 && __toPage.at(-1).change.styles[0].value === 'green');
   check('reply shown, box emptied', $('#log .ai').textContent === 'Now green' && $('#request').value === '');
-  await ask('a bit darker', 'ok', A('darkgreen', { notes: 'add a hover state', styles: [{ property: 'color', value: 'darkgreen' }, { property: 'bad', value: 'x' }] }));
+  await ask('a bit darker', 'ok', A('darkgreen', { words: [{ name: 'pp-w', text: 'Buy' }], rules: [{ selector: '& .pp-w', styles: [{ property: 'animation', value: 'pp-g 1s' }] }], keyframes: [{ name: 'pp-g', frames: [{ at: '50%', styles: [{ property: 'opacity', value: '0' }] }] }], notes: 'add a hover state', styles: [{ property: 'color', value: 'darkgreen' }, { property: 'bad', value: 'x' }] }));
   const sent = __calls.at(-1).body.messages[0].content.at(-1).text, out = $('#out').textContent;
   check('second turn carries history', sent.includes('- make it green') && sent.includes('"value":"green"'));
   check('task has before, after, words, notes', out.includes('`black` → `darkgreen`') && out.includes('> make it green') && out.includes('add a hover state'));
+  check('task has words, rules and animation', out.includes('Wrap the words "Buy"') && out.includes('& .pp-w { animation: pp-g 1s; }') && out.includes('50% { opacity: 0; }'));
   check('refused style left out', !out.includes('bad') && $('#log .note').textContent.includes('left out'));
   $('#undo').click(); await wait();
   check('undo returns to the first change', __toPage.at(-1).change.styles[0].value === 'green' && $('#out').textContent.includes('→ `green`'));
