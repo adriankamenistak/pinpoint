@@ -94,6 +94,43 @@
     };
   }
 
+  /* ─── live preview: temporary changes on the captured element only ─── */
+  let target = null; // { el, style: original style attribute, text: original text, before: {prop: value} }
+  let last = null;   // change currently shown, so a cancelled pick can bring it back
+
+  // Text is only previewed when it is one plain text node: replacing anything else can break React.
+  const textNode = el => (el.childNodes.length === 1 && el.firstChild.nodeType === 3 ? el.firstChild : null);
+  // The values come from an AI that read page content, so nothing that could load a URL gets through.
+  const safe = (p, v) => !/url\(|image-set\(|src\(|\\/i.test(v) && CSS.supports(p, v);
+
+  function restore() {
+    if (!target) return;
+    const { el, style, text } = target, n = textNode(el);
+    if (style === null) el.removeAttribute('style'); else el.setAttribute('style', style);
+    if (n && text !== null && n.nodeValue !== text) n.nodeValue = text;
+  }
+  // `change` is always the complete set, so every call starts again from the original element.
+  function preview(change) {
+    if (!target?.el.isConnected) return { gone: true };
+    restore();
+    last = change;
+    const { el, before } = target, cs = getComputedStyle(el);
+    const styles = change.styles.filter(s => safe(s.property, s.value));
+    for (const s of styles) before[s.property] ??= cs.getPropertyValue(s.property);
+    for (const s of styles) el.style.setProperty(s.property, s.value, 'important');
+    const n = textNode(el), textShown = change.text === null || !!n;
+    if (n && change.text !== null) n.nodeValue = change.text;
+    return { styles, textShown, before: { ...before } };
+  }
+  function setTarget(el) {
+    target = { el, style: el.getAttribute('style'), text: textNode(el)?.nodeValue ?? null, before: {} };
+    last = null;
+  }
+  chrome.runtime.onMessage.addListener((m, _sender, reply) => {
+    if (m.type === 'pp:preview') reply(preview(m.change));
+    else if (m.type === 'pp:clear') { restore(); last = null; reply({}); }
+  });
+
   /* ─── overlay ─── */
   function mount() {
     if (hostEl) return;
@@ -122,6 +159,7 @@
   function onClick(e) {
     e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
     const data = capture(e.target, e);
+    setTarget(e.target);
     hide();
     chrome.storage.local.set({ [KEY]: false });
     // Two frames so the highlight is gone before the side panel takes its screenshot.
@@ -140,8 +178,8 @@
     document[m]('click', onClick, true);
     document[m]('keydown', onKey, true);
     ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'submit'].forEach(t => document[m](t, swallow, true));
-    if (on) { mount(); document.documentElement.style.cursor = 'crosshair'; }
-    else { hide(); document.documentElement.style.cursor = ''; }
+    if (on) { restore(); mount(); document.documentElement.style.cursor = 'crosshair'; }
+    else { hide(); document.documentElement.style.cursor = ''; if (last) preview(last); }
   }
 
   chrome.storage.local.get(KEY, r => setOn(!!r[KEY]));

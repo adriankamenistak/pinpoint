@@ -13,9 +13,17 @@ window.chrome = {
     onChanged: { addListener: f => changeLis.push(f) }
   },
   runtime: { onMessage: { addListener: f => msgLis.push(f) } },
-  tabs: { captureVisibleTab: async () => { throw new Error('no tab in test'); } }
+  tabs: {
+    captureVisibleTab: async () => { throw new Error('no tab in test'); },
+    sendMessage: async (tabId, m, { frameId }) => {
+      window.__toPage.push({ tabId, frameId, ...m });
+      if (window.__gone) throw new Error('Receiving end does not exist.');
+      return m.type === 'pp:preview' ? { styles: m.change.styles.filter(x => x.property !== 'bad'), textShown: true, before: { color: 'black' } } : {};
+    }
+  }
 };
-window.__emit = m => msgLis.forEach(f => f(m));
+window.__toPage = [];
+window.__emit = (m, sender) => msgLis.forEach(f => f(m, sender));
 window.__calls = [];
 window.__mode = 'ok';
 const sse = evs => evs.map(e => 'event: x\ndata: ' + JSON.stringify(e) + '\n\n').join('');
@@ -24,15 +32,60 @@ window.fetch = async (url, init) => {
   if (!String(url).includes('api.anthropic.com')) return realFetch(url, init);
   window.__calls.push({ url, headers: init.headers, body: JSON.parse(init.body) });
   if (window.__mode === '401') return new Response(JSON.stringify({ error: { message: 'invalid x-api-key' } }), { status: 401 });
-  const evs = window.__mode === 'refusal'
-    ? [{ type: 'message_delta', delta: { stop_reason: 'refusal' } }]
-    : [{ type: 'content_block_delta', delta: { type: 'thinking_delta', thinking: 'hmm' } },
-       { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Make the ' } },
-       { type: 'content_block_delta', delta: { type: 'text_delta', text: '"Learn more" button green.' } },
-       { type: 'message_delta', delta: { stop_reason: 'end_turn' } }];
+  if (window.__mode === 'hang') return new Promise((_, no) => init.signal.addEventListener('abort', () => no(new DOMException('x', 'AbortError'))));
+  const stop = stop_reason => ({ type: 'message_delta', delta: { stop_reason } });
+  const text = t => [{ type: 'content_block_start', content_block: { type: 'text', text: '' } },
+    { type: 'content_block_delta', delta: { type: 'text_delta', text: t.slice(0, 9) } }, { type: 'content_block_delta', delta: { type: 'text_delta', text: t.slice(9) } }];
+  const answer = JSON.stringify(window.__answer);
+  const evs = {
+    refusal: [stop('refusal')],
+    schema: [...text(answer), stop('schema_enforcement_failed')],
+    badjson: [...text('{"reply": "x'), stop('end_turn')],
+    restarted: [...text('{"reply": "x'), { type: 'content_block_start', content_block: { type: 'fallback' } }, ...text(answer), stop('end_turn')],
+    continued: [...text(answer.slice(0, 20)), { type: 'content_block_start', content_block: { type: 'fallback' } }, ...text(answer.slice(20)), stop('end_turn')]
+  }[window.__mode] || [{ type: 'content_block_start', content_block: { type: 'thinking', thinking: '' } },
+    { type: 'content_block_delta', delta: { type: 'thinking_delta', thinking: 'hmm' } }, ...text(answer), stop('end_turn')];
   const body = sse(evs), mid = Math.floor(body.length / 2), enc = new TextEncoder();
   // Split mid-event on purpose to exercise the buffer handling.
   return new Response(new ReadableStream({ start(c) { c.enqueue(enc.encode(body.slice(0, mid))); c.enqueue(enc.encode(body.slice(mid))); c.close(); } }), { status: 200 });
+};
+
+// Self-check: run __test() in the console once the panel has loaded.
+window.__test = async () => {
+  const ok = [], check = (name, v) => { ok.push(`${v ? 'ok  ' : 'FAIL'} ${name}`); };
+  const $ = s => document.querySelector(s), wait = () => new Promise(r => setTimeout(r, 60));
+  const data = { selector: '#b', label: 'button#b', size: { w: 90, h: 30 }, vp: { w: 1200, name: 'Desktop' }, html: '<button id="b">Buy</button>', computed: { color: 'black' }, text: 'Buy', hint: {}, page: 'http://localhost/', rect: null };
+  const pick = async (tab = 7) => { __emit({ type: 'pp:captured', data }, { tab: { id: tab }, frameId: 3 }); await wait(); };
+  const ask = async (t, mode, answer) => { __mode = mode; __answer = answer; $('#request').value = t; $('#gen').click(); await wait(); };
+  const A = (value, extra) => ({ reply: 'Now ' + value, styles: [{ property: 'color', value }], text: null, notes: null, ...extra });
+  await chrome.storage.local.set({ pp_api_key: 'test' }); await pick();
+  check('ready, nothing to send yet', !$('#gen').disabled && $('#result').hidden && $('#undo').disabled);
+  await ask('make it green', 'ok', A('green'));
+  const body = __calls.at(-1).body;
+  check('request uses the schema', body.output_config.format.type === 'json_schema' && body.messages.length === 1);
+  check('preview went to the right tab and frame', __toPage.at(-1).tabId === 7 && __toPage.at(-1).frameId === 3 && __toPage.at(-1).change.styles[0].value === 'green');
+  check('reply shown, box emptied', $('#log .ai').textContent === 'Now green' && $('#request').value === '');
+  await ask('a bit darker', 'ok', A('darkgreen', { notes: 'add a hover state', styles: [{ property: 'color', value: 'darkgreen' }, { property: 'bad', value: 'x' }] }));
+  const sent = __calls.at(-1).body.messages[0].content.at(-1).text, out = $('#out').textContent;
+  check('second turn carries history', sent.includes('- make it green') && sent.includes('"value":"green"'));
+  check('task has before, after, words, notes', out.includes('`black` → `darkgreen`') && out.includes('> make it green') && out.includes('add a hover state'));
+  check('refused style left out', !out.includes('bad') && $('#log .note').textContent.includes('left out'));
+  $('#undo').click(); await wait();
+  check('undo returns to the first change', __toPage.at(-1).change.styles[0].value === 'green' && $('#out').textContent.includes('→ `green`'));
+  for (const [mode, msg] of [['refusal', 'declined'], ['schema', 'unusable'], ['badjson', 'unusable'], ['401', 'rejected']]) {
+    await ask('keep me', mode, A('red'));
+    check(mode + ' explains itself, keeps the request', $('#status').textContent.includes(msg) && $('#request').value === 'keep me' && !$('#gen').disabled && $('#log').children.length === 2);
+  }
+  for (const mode of ['restarted', 'continued']) { await ask('x', mode, A(mode)); check('fallback ' + mode, $('#log .ai:last-of-type').textContent === 'Now ' + mode); }
+  __gone = true; await ask('x', 'ok', A('blue')); __gone = false;
+  check('gone element is explained', $('#status').textContent.includes('no longer on the page'));
+  await ask('slow', 'hang'); check('busy while thinking', $('#gen').disabled && $('#undo').disabled);
+  await pick(8);
+  check('new pick resets the chat', !$('#log').children.length && !$('#gen').disabled && $('#status').textContent === '' && $('#result').hidden);
+  check('old tab told to clear', __toPage.at(-1).type === 'pp:clear' && __toPage.at(-1).tabId === 7);
+  await ask('x', 'ok', A('green')); $('#undo').click(); await wait();
+  check('undoing everything clears the page', __toPage.at(-1).type === 'pp:clear' && $('#result').hidden);
+  return ok;
 };
 </script>
 <script>

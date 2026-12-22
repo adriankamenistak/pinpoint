@@ -2,8 +2,10 @@ const $ = s => document.querySelector(s);
 const KEY = 'pp_inspect';
 let cap = null;        // last captured element
 let shotB64 = '';      // cropped screenshot of it (base64 PNG), if we could take one
-let aiDone = false;    // true while #out holds an AI result (a new capture or edit goes back to the local draft)
-let abort = null;
+let dest = null;       // tab and frame the element lives in
+let turns = [];        // chat so far: { request, reply, change, hidden }
+let before = {};       // original value of every previewed CSS property
+let abort = null;      // set while the AI is answering
 
 const say = t => { $('#status').textContent = t; };
 
@@ -21,7 +23,7 @@ async function refreshConn() {
   const has = !!(await AI.getKey());
   $('#connState').textContent = has ? '· connected' : '· not connected';
   $('#connect').open = !has;
-  $('#gen').disabled = !has;
+  $('#gen').disabled = !has || !!abort;
   $('#gen').title = has ? '' : 'Add your API key first';
 }
 $('#saveKey').addEventListener('click', async () => {
@@ -34,54 +36,85 @@ $('#saveKey').addEventListener('click', async () => {
 $('#clearKey').addEventListener('click', async () => { await AI.clearKey(); refreshConn(); });
 refreshConn();
 
-/* ─── prompt ─── */
-function render() {
+/* ─── chat ─── */
+function bubble(cls, text) {
+  const p = document.createElement('p');
+  p.className = cls;
+  p.textContent = text;
+  $('#log').append(p);
+}
+function render(pending) {
   $('#empty').hidden = true;
   $('#main').hidden = false;
   $('#label').textContent = cap.label;
   $('#meta').textContent = `${cap.size.w}×${cap.size.h}px · ${cap.vp.name} (${cap.vp.w}px)`;
   const h = cap.hint || {};
   $('#hint').textContent = h.source ? `Source: ${h.source}` : h.components?.length ? `Component: ${h.components[0]}` : '';
-  localDraft();
-}
-
-function setOut(text) {
-  $('#out').value = text;
-  $('#stats').textContent = `· ~${Math.ceil(text.length / 4).toLocaleString()} tokens`;
-}
-function localDraft() {
-  if (!cap) return;
-  aiDone = false;
-  setOut(PP.buildPrompt(cap, $('#request').value, $('#target').value));
-}
-
-async function generate() {
-  if (!cap) return;
-  abort?.abort();
-  abort = new AbortController();
-  $('#gen').disabled = true;
-  $('#gen').textContent = 'Writing…';
-  say('');
-  let text = '';
-  try {
-    setOut('');
-    await AI.generate({
-      system: PP.SYSTEM,
-      content: PP.aiContent(cap, $('#request').value, $('#target').value, shotB64),
-      signal: abort.signal,
-      onText: t => { text += t; setOut(text); }
-    });
-    aiDone = true;
-  } catch (e) {
-    if (e.name === 'AbortError') return;
-    say(e.message);
-    localDraft(); // keep something useful on screen
-  } finally {
-    $('#gen').textContent = 'Generate with AI';
-    refreshConn();
+  $('#log').replaceChildren();
+  for (const t of turns) {
+    bubble('me', t.request);
+    bubble('ai', t.reply);
+    if (t.hidden) bubble('note muted', `Not shown in the preview: ${t.hidden}`);
   }
+  if (pending) bubble('me', pending);
+  const { styles, text, notes } = PP.current(turns);
+  $('#undo').disabled = !turns.length || !!abort;
+  $('#result').hidden = !(styles.length || text !== null || notes);
+  $('#out').textContent = $('#result').hidden ? '' : PP.buildPrompt(cap, turns, before);
 }
-$('#gen').addEventListener('click', generate);
+
+// Talks to the exact tab and frame the element was picked in. No answer means that page is gone.
+const toPage = async msg => {
+  try { return await chrome.tabs.sendMessage(dest.tabId, msg, { frameId: dest.frameId }); }
+  catch { return { gone: true }; }
+};
+const GONE = 'That element is no longer on the page. Pick it again to keep previewing.';
+
+async function send() {
+  const request = $('#request').value.trim();
+  if (!cap || !request || abort) return;
+  const mine = abort = new AbortController();
+  refreshConn();
+  render(request);
+  say('Thinking…');
+  try {
+    const { reply, ...change } = await AI.generate({
+      system: PP.SYSTEM, content: PP.aiContent(cap, turns, request, shotB64), signal: mine.signal
+    });
+    const shown = await toPage({ type: 'pp:preview', change });
+    if (abort !== mine) return; // another element was picked meanwhile
+    const hidden = [];
+    if (!shown.gone) {
+      // Drop what the page refused (invalid CSS, links), so it never reaches the coding agent either.
+      const dropped = change.styles.length - shown.styles.length;
+      change.styles = shown.styles;
+      before = shown.before;
+      if (dropped) hidden.push(`${dropped} style${dropped > 1 ? 's' : ''} the browser can't use (left out)`);
+      if (!shown.textShown) hidden.push('the new text');
+    }
+    if (change.notes) hidden.push(change.notes);
+    turns.push({ request, reply, change, hidden: hidden.join('; ') });
+    $('#request').value = '';
+    say(shown.gone ? GONE : '');
+  } catch (e) {
+    if (abort !== mine) return;
+    say(e.message); // the request stays in the box, ready to retry
+  }
+  abort = null;
+  refreshConn();
+  render();
+}
+$('#gen').addEventListener('click', send);
+$('#request').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!$('#gen').disabled) send(); }
+});
+
+$('#undo').addEventListener('click', async () => {
+  turns.pop();
+  render();
+  const { gone } = await toPage(turns.length ? { type: 'pp:preview', change: PP.current(turns) } : { type: 'pp:clear' });
+  say(gone ? GONE : '');
+});
 
 // Crop the visible-tab screenshot to the element (top frame only).
 async function shot(r) {
@@ -93,9 +126,12 @@ async function shot(r) {
   try {
     const url = await chrome.tabs.captureVisibleTab({ format: 'png' });
     const bmp = await createImageBitmap(await (await fetch(url)).blob());
-    const s = r.dpr, w = Math.max(1, Math.round(r.w * s)), h = Math.max(1, Math.round(r.h * s));
+    // Only the part on screen: elements can be far taller than the window.
+    const s = r.dpr, x = Math.max(0, r.x * s), y = Math.max(0, r.y * s);
+    const w = Math.max(1, Math.round(Math.min(bmp.width, (r.x + r.w) * s) - x));
+    const h = Math.max(1, Math.round(Math.min(bmp.height, (r.y + r.h) * s) - y));
     const cv = new OffscreenCanvas(w, h);
-    cv.getContext('2d').drawImage(bmp, r.x * s, r.y * s, w, h, 0, 0, w, h);
+    cv.getContext('2d').drawImage(bmp, x, y, w, h, 0, 0, w, h);
     const blob = await cv.convertToBlob();
     const img = new Image();
     img.alt = 'Selected element';
@@ -107,20 +143,26 @@ async function shot(r) {
   } catch { /* no permission or restricted page: the card just has no picture */ }
 }
 
-chrome.runtime.onMessage.addListener(m => {
+chrome.runtime.onMessage.addListener((m, sender) => {
   if (m.type !== 'pp:captured') return;
+  const from = { tabId: sender.tab.id, frameId: sender.frameId };
+  // The page itself forgets its old element on a new pick; an element in another tab or frame has to be told.
+  if (dest && (dest.tabId !== from.tabId || dest.frameId !== from.frameId)) toPage({ type: 'pp:clear' });
   abort?.abort();
+  abort = null;
   cap = m.data;
+  dest = from;
+  turns = [];
+  before = {};
   say('');
+  refreshConn();
   render();
   shot(cap.rect);
+  $('#request').focus();
 });
 
-$('#request').addEventListener('input', localDraft);
-$('#target').addEventListener('change', localDraft);
-$('#out').addEventListener('input', () => { $('#stats').textContent = `· ~${Math.ceil($('#out').value.length / 4).toLocaleString()} tokens`; });
 $('#copy').addEventListener('click', async () => {
-  await navigator.clipboard.writeText($('#out').value);
+  await navigator.clipboard.writeText($('#out').textContent);
   $('#copy').textContent = 'Copied ✓';
   setTimeout(() => { $('#copy').textContent = 'Copy prompt'; }, 1500);
 });

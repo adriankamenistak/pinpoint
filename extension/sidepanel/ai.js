@@ -26,8 +26,18 @@ window.AI = (() => {
     };
   }
 
-  // Streams the reply; onText gets each new piece. Resolves with the full text.
-  async function generate({ system, content, onText, signal }) {
+  // The whole visible change so far, as data. The page applies it; nothing here is ever run as code.
+  const nullable = { type: ['string', 'null'] };
+  const obj = properties => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
+  const SCHEMA = obj({
+    reply: { type: 'string' },
+    styles: { type: 'array', items: obj({ property: { type: 'string' }, value: { type: 'string' } }) },
+    text: nullable,
+    notes: nullable
+  });
+
+  // Streamed so long answers don't time out, but only parsed once complete: half a change is useless.
+  async function generate({ system, content, signal }) {
     const t = await transport();
     const res = await fetch(t.url, {
       method: 'POST', headers: t.headers, signal,
@@ -35,7 +45,7 @@ window.AI = (() => {
         model: MODEL,
         max_tokens: 8000,
         stream: true,
-        output_config: { effort: 'low' }, // rewriting a short prompt does not need deep reasoning
+        output_config: { effort: 'low', format: { type: 'json_schema', schema: SCHEMA } }, // small edits, no deep reasoning
         fallbacks: 'default',
         system,
         messages: [{ role: 'user', content }]
@@ -48,7 +58,8 @@ window.AI = (() => {
     }
 
     const reader = res.body.getReader(), dec = new TextDecoder();
-    let buf = '', full = '', stop = null;
+    const blocks = [];
+    let buf = '', stop = null;
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
@@ -58,13 +69,19 @@ window.AI = (() => {
       for (const line of lines) {
         if (!line.startsWith('data: ')) continue;
         let ev; try { ev = JSON.parse(line.slice(6)); } catch { continue; }
-        if (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta') { full += ev.delta.text; onText?.(ev.delta.text); }
+        if (ev.type === 'content_block_start' && ev.content_block?.type === 'text') blocks.push(ev.content_block.text || '');
+        else if (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta') blocks[blocks.length - 1] += ev.delta.text;
         else if (ev.type === 'message_delta' && ev.delta?.stop_reason) stop = ev.delta.stop_reason;
         else if (ev.type === 'error') throw new Error(ev.error?.message || 'The stream failed.');
       }
     }
     if (stop === 'refusal') throw new Error('The AI declined this request. Rephrase it and try again.');
-    return full;
+    if (stop === 'max_tokens') throw new Error('The answer was too long. Ask for a smaller change.');
+    // A fallback model can take over mid-answer: it either starts over (last block) or continues (all blocks).
+    for (const s of stop === 'end_turn' ? [blocks.at(-1), blocks.join('')] : []) {
+      try { return JSON.parse(s); } catch { /* try the next reading */ }
+    }
+    throw new Error('The AI sent an unusable answer. Try again.');
   }
 
   return { getKey, setKey, clearKey, generate };

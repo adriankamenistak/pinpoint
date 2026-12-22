@@ -5,7 +5,8 @@
 <div id="app" data-lov-id="app-root">
   <h1 class="title">Welcome</h1>
   <button class="btn">Buy now</button>
-  <button class="btn">Learn more</button>
+  <button class="btn" style="margin-left: 4px">Learn more</button>
+  <a class="mixed" href="#">Read <b>this</b></a>
   <input class="field" value="secret-password-123">
 </div>
 <pre id="result"></pre>
@@ -17,9 +18,53 @@ window.chrome = {
     local: { get: (k, cb) => cb({ ...window.__store }), set: o => { const old = {}; for (const k in o) { old[k] = { newValue: o[k] }; } Object.assign(window.__store, o); lis.forEach(f => f(old)); } },
     onChanged: { addListener: f => lis.push(f) }
   },
-  runtime: { sendMessage: m => window.__sent.push(m) }
+  runtime: { sendMessage: m => window.__sent.push(m), onMessage: { addListener: f => { window.__page = f; } } }
 };
 </script>
 <script src="../extension/content/source-hint.js"></script>
 <script src="../extension/content/inspect.js"></script>
+<script>
+// Self-check: run __test() in the console. Picks elements for real and drives the preview messages.
+window.__test = async () => {
+  const ok = [], check = (name, v) => { ok.push(`${v ? 'ok  ' : 'FAIL'} ${name}`); };
+  const ask = m => { let a; __page(m, {}, x => { a = x; }); return a; };
+  const pick = async el => {
+    chrome.storage.local.set({ pp_inspect: true });
+    el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    const n = __sent.length;
+    for (let i = 0; i < 100 && __sent.length === n; i++) await new Promise(r => setTimeout(r, 10));
+    return __sent.at(-1).data;
+  };
+  const app = document.querySelector('#app'), original = app.innerHTML;
+  const [first, btn] = document.querySelectorAll('.btn');
+  const change = (styles, text = null) => ({ type: 'pp:preview', change: { styles: styles.map(([property, value]) => ({ property, value })), text, notes: null } });
+
+  await pick(btn);
+  let a = ask(change([['background-color', 'green'], ['font-size', '20px']], 'Go'));
+  check('styles and text shown', getComputedStyle(btn).backgroundColor === 'rgb(0, 128, 0)' && btn.textContent === 'Go');
+  check('other button untouched', getComputedStyle(first).backgroundColor === 'rgb(37, 99, 235)' && first.textContent === 'Buy now');
+  check('before values', a.before['background-color'] === 'rgb(37, 99, 235)' && a.textShown);
+  a = ask(change([['background-color', 'red']]));
+  check('next change replaces the last', getComputedStyle(btn).fontSize !== '20px' && btn.textContent === 'Learn more');
+  check('before stays the original', a.before['background-color'] === 'rgb(37, 99, 235)');
+  chrome.storage.local.set({ pp_inspect: true });
+  check('picking hides the preview', app.innerHTML === original);
+  chrome.storage.local.set({ pp_inspect: false });
+  check('cancelled pick brings it back', getComputedStyle(btn).backgroundColor === 'rgb(255, 0, 0)');
+  a = ask(change([['background', 'url(https://example.com/x)'], ['background', 'u\\72l(x)'], ['nonsense', '1'], ['color', 'red']]));
+  check('urls and invalid CSS refused', a.styles.length === 1 && a.styles[0].property === 'color');
+  ask({ type: 'pp:clear' });
+  check('clear restores exactly', app.innerHTML === original);
+  await pick(btn); ask(change([['color', 'red']])); await pick(first);
+  check('new pick clears the old element', app.innerHTML === original);
+  const mixed = document.querySelector('.mixed');
+  await pick(mixed);
+  check('mixed content keeps its text', ask(change([], 'X')).textShown === false && mixed.innerHTML === 'Read <b>this</b>');
+  const html = (await pick(document.querySelector('.field'))).html;
+  check('typed values never leave', !html.includes('secret-password'));
+  await pick(btn); btn.remove();
+  check('gone is reported', ask(change([])).gone === true);
+  return ok;
+};
+</script>
 </body></html>

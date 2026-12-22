@@ -36,21 +36,23 @@
       <div id="hint" class="muted"></div>
     </section>
 
+    <div id="log" role="log" aria-label="Chat"></div>
+    <p id="status" class="muted" role="status"></p>
+
     <label for="request">What should change?</label>
     <textarea id="request" rows="3" placeholder="e.g. make this button bigger and green"></textarea>
+    <div class="row">
+      <button id="gen" class="primary">Change it</button>
+      <button id="undo" disabled>Undo</button>
+    </div>
 
-    <label for="target">Prompt for</label>
-    <select id="target">
-      <option value="builder">App builder chat (Lovable, Bolt, v0)</option>
-      <option value="agent">Coding agent (Claude Code, Cursor)</option>
-    </select>
-
-    <button id="gen" class="primary">Generate with AI</button>
-
-    <label for="out">Prompt <span id="stats" class="muted"></span></label>
-    <textarea id="out" rows="10"></textarea>
-    <button id="copy">Copy prompt</button>
-    <p id="status" class="muted" role="status"></p>
+    <section id="result" hidden>
+      <details>
+        <summary>What will be sent</summary>
+        <pre id="out" class="mono"></pre>
+      </details>
+      <button id="copy">Copy prompt</button>
+    </section>
   </main>
 
   <script src="prompt.js"></script>
