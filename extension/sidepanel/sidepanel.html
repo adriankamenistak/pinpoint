@@ -8,8 +8,10 @@
 </head>
 <body>
   <header>
-    <b>Pinpoint</b>
     <button id="pick" class="primary">Pick element</button>
+    <button id="check" title="Check whether anything moved, collides or has uneven spacing" disabled>Check</button>
+    <button id="undo" disabled>Undo</button>
+    <button id="copy" disabled>Copy prompt</button>
   </header>
 
   <details id="connect">
@@ -29,6 +31,7 @@
   <p id="empty" class="muted">Click <b>Pick element</b>, then click anything on the page. Esc cancels.</p>
 
   <main id="main" hidden>
+    <section id="found" class="card" role="status" hidden></section>
     <section class="card">
       <div id="shot" hidden></div>
       <div id="label" class="mono"></div>
@@ -43,7 +46,6 @@
     <textarea id="request" rows="3" placeholder="e.g. make this button bigger and green"></textarea>
     <div class="row">
       <button id="gen" class="primary">Change it</button>
-      <button id="undo" disabled>Undo</button>
     </div>
 
     <section id="result" hidden>
@@ -51,7 +53,6 @@
         <summary>What will be sent</summary>
         <pre id="out" class="mono"></pre>
       </details>
-      <button id="copy">Copy prompt</button>
     </section>
   </main>
 

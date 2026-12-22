@@ -6,16 +6,19 @@ let dest = null;       // tab and frame the element lives in
 let turns = [];        // chat so far: { request, reply, change, hidden }
 let before = {};       // original value of every previewed CSS property
 let abort = null;      // set while the AI is answering
+let picking = false;   // the preview is hidden while picking, so nothing may touch it
 
 const say = t => { $('#status').textContent = t; };
 
 /* ─── picking ─── */
 $('#pick').addEventListener('click', async () => {
   await chrome.storage.local.set({ [KEY]: true });
-  $('#pick').textContent = 'Click an element…';
 });
 chrome.storage.onChanged.addListener(c => {
-  if (c[KEY] && !c[KEY].newValue) $('#pick').textContent = 'Pick element';
+  if (!c[KEY]) return;
+  picking = !!c[KEY].newValue;
+  $('#pick').textContent = picking ? 'Click one…' : 'Pick element';
+  buttons();
 });
 
 /* ─── AI connection ─── */
@@ -36,6 +39,29 @@ $('#saveKey').addEventListener('click', async () => {
 $('#clearKey').addEventListener('click', async () => { await AI.clearKey(); refreshConn(); });
 refreshConn();
 
+/* ─── top bar ─── */
+function buttons() {
+  const busy = !!abort || picking;
+  $('#check').disabled = !cap || busy;
+  $('#undo').disabled = !turns.length || busy;
+  $('#copy').disabled = $('#result').hidden;
+}
+
+/* ─── layout check ─── */
+$('#check').addEventListener('click', async () => {
+  const mine = cap, { found, gone } = await toPage({ type: 'pp:check' });
+  if (cap !== mine) return;
+  if (gone) return say(GONE);
+  const box = $('#found'), line = (tag, text, cls = '') => Object.assign(document.createElement(tag), { textContent: text, className: cls });
+  const list = items => { const ul = document.createElement('ul'); ul.append(...items.map(f => line('li', f.text))); return ul; };
+  const fresh = found.filter(f => !f.old), old = found.filter(f => f.old);
+  box.replaceChildren(line('b', !turns.length ? `Checked the original: ${old.length || 'nothing'} to look at` : fresh.length ? `Your change caused ${fresh.length} thing${fresh.length > 1 ? 's' : ''}` : 'Your change broke nothing I can measure'));
+  if (fresh.length) box.append(list(fresh));
+  if (old.length) { if (turns.length) box.append(line('p', 'Already like this before:', 'muted')); box.append(list(old)); }
+  box.hidden = false;
+  scrollTo(0, 0);
+});
+
 /* ─── chat ─── */
 function bubble(cls, text) {
   const p = document.createElement('p');
@@ -44,6 +70,7 @@ function bubble(cls, text) {
   $('#log').append(p);
 }
 function render(pending) {
+  $('#found').hidden = true; // it described the previous state
   $('#empty').hidden = true;
   $('#main').hidden = false;
   $('#label').textContent = cap.label;
@@ -57,9 +84,9 @@ function render(pending) {
     if (t.hidden) bubble('note muted', `Not shown in the preview: ${t.hidden}`);
   }
   if (pending) bubble('me', pending);
-  $('#undo').disabled = !turns.length || !!abort;
   $('#result').hidden = PP.isEmpty(PP.current(turns));
   $('#out').textContent = $('#result').hidden ? '' : PP.buildPrompt(cap, turns, before);
+  buttons();
 }
 
 // Talks to the exact tab and frame the element was picked in. No answer means that page is gone.

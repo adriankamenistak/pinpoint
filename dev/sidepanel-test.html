@@ -18,6 +18,7 @@ window.chrome = {
     sendMessage: async (tabId, m, { frameId }) => {
       window.__toPage.push({ tabId, frameId, ...m });
       if (window.__gone) throw new Error('Receiving end does not exist.');
+      if (m.type === 'pp:check') return { found: window.__found };
       return m.type === 'pp:preview' ? { ...m.change, styles: m.change.styles.filter(x => x.property !== 'bad'), textShown: true, before: { color: 'black' } } : {};
     }
   }
@@ -59,7 +60,7 @@ window.__test = async () => {
   const ask = async (t, mode, answer) => { __mode = mode; __answer = answer; $('#request').value = t; $('#gen').click(); await wait(); };
   const A = (value, extra) => ({ reply: 'Now ' + value, styles: [{ property: 'color', value }], words: [], rules: [], keyframes: [], text: null, notes: null, ...extra });
   await chrome.storage.local.set({ pp_api_key: 'test' }); await pick();
-  check('ready, nothing to send yet', !$('#gen').disabled && $('#result').hidden && $('#undo').disabled);
+  check('ready, nothing to send yet', !$('#gen').disabled && $('#result').hidden && $('#undo').disabled && $('#copy').disabled && !$('#check').disabled);
   await ask('make it green', 'ok', A('green'));
   const body = __calls.at(-1).body;
   check('request uses the schema', body.output_config.format.type === 'json_schema' && body.messages.length === 1);
@@ -71,7 +72,15 @@ window.__test = async () => {
   check('task has before, after, words, notes', out.includes('`black` → `darkgreen`') && out.includes('> make it green') && out.includes('add a hover state'));
   check('task has words, rules and animation', out.includes('Wrap the words "Buy"') && out.includes('& .pp-w { animation: pp-g 1s; }') && out.includes('50% { opacity: 0; }'));
   check('refused style left out', !out.includes('bad') && $('#log .note').textContent.includes('left out'));
+  __found = [{ text: 'Moved 4px down: "X"', old: false }, { text: 'Uneven', old: true }]; $('#check').click(); await wait();
+  check('check lists new and old problems', !$('#found').hidden && $('#found b').textContent.includes('caused 1 thing') && $('#found').textContent.includes('Already like this before') && !$('#copy').disabled);
+  __found = []; $('#check').click(); await wait();
+  check('clean check says so', $('#found').textContent.includes('broke nothing'));
+  await chrome.storage.local.set({ pp_inspect: true });
+  check('buttons wait while picking', $('#check').disabled && $('#undo').disabled);
+  await chrome.storage.local.set({ pp_inspect: false });
   $('#undo').click(); await wait();
+  check('undo hides the old check', $('#found').hidden);
   check('undo returns to the first change', __toPage.at(-1).change.styles[0].value === 'green' && $('#out').textContent.includes('→ `green`'));
   for (const [mode, msg] of [['refusal', 'declined'], ['schema', 'unusable'], ['badjson', 'unusable'], ['401', 'rejected']]) {
     await ask('keep me', mode, A('red'));

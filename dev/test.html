@@ -22,6 +22,7 @@ window.chrome = {
 };
 </script>
 <script src="../extension/content/source-hint.js"></script>
+<script src="../extension/content/check.js"></script>
 <script src="../extension/content/inspect.js"></script>
 <script>
 // Self-check: run __test() in the console. Picks elements for real and drives the preview messages.
@@ -80,6 +81,32 @@ window.__test = async () => {
   check('bad rules, names and words refused', a.rules.length === 5 && a.words.length === 2 && a.keyframes.length === 1 && a.keyframes[0].frames.length === 2 && ![...document.adoptedStyleSheets.at(-1).cssRules].some(x => x.cssText.includes('url')));
   ask({ type: 'pp:clear' });
   check('words and styles fully removed', app.innerHTML === original && mixed.firstChild === node && document.adoptedStyleSheets.length === sheets - 1);
+  // Layout check, on a row of three equal boxes with 10px between them and a caption below.
+  const row = document.createElement('div');
+  row.innerHTML = '<div style="display:flex;gap:10px;width:400px"><div class="c">One</div><div class="c">Two</div><div class="c">Three</div></div><p id="cap" style="margin:10px 0">Caption</p>';
+  const st = document.createElement('style');
+  st.textContent = '.c{width:80px;padding:8px;background:#ddd;transition:all 1s}';
+  row.prepend(st); app.append(row);
+  const two = row.querySelectorAll('.c')[1], laid = row.innerHTML;
+  await pick(two);
+  const find = () => ask({ type: 'pp:check' }).found, has = (f, t, old = false) => f.some(x => x.text.includes(t) && x.old === old);
+  check('untouched layout is clean', find().length === 0);
+  ask(change([['color', 'red']])); check('a color change moves nothing', find().length === 0);
+  ask(change([['padding', '20px 8px']])); let f = find();
+  check('growing taller moves what is below, despite transitions', has(f, 'Moved 24px down: "Caption"') && !f.some(x => x.text.includes('"Two"')));
+  ask(change([['margin-right', '15px']])); f = find();
+  check('uneven spacing found', has(f, 'Uneven space around it: 10px to "One", 25px to "Three"') && has(f, 'Space to "Three" changed: 10px → 25px') && has(f, 'Moved 15px right: "Three"'));
+  ask(change([['padding-left', '20px']])); check('uneven inside found', has(find(), '20px on the left, 8px on the right'));
+  ask(change([['position', 'relative'], ['left', '88px']])); check('colliding text found', has(find(), 'Text collides: "Two" and "Three"'));
+  ask(change([['width', '10px'], ['padding', '0']])); check('text sticking out found', has(find(), 'sticks out'));
+  ask(change([['width', '10px'], ['overflow', 'hidden']])); check('cut off text found', has(find(), 'cut off'));
+  ask(change([], null, { words: [{ name: 'pp-w', text: 'Two' }], rules: [{ selector: '& .pp-w', styles: css([['animation', 'pp-m 1s infinite']]) }], keyframes: [{ name: 'pp-m', frames: [{ at: 'to', styles: css([['opacity', '0']]) }] }] }));
+  check('styled words are not a layout problem, and stay on', find().length === 0 && !!two.querySelector('.pp-w'));
+  ask({ type: 'pp:clear' });
+  two.style.marginRight = '15px'; await pick(two);
+  check('old problems are marked as old', has(find(), 'Uneven space around it', true));
+  two.removeAttribute('style'); check('check leaves the page as it was', row.innerHTML === laid);
+  row.remove();
   const html = (await pick(document.querySelector('.field'))).html;
   check('typed values never leave', !html.includes('secret-password'));
   await pick(btn); btn.remove();

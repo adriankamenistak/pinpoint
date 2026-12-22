@@ -198,12 +198,34 @@
     el.setAttribute(LIVE, '');
     return { ...css, words, textShown, before: { ...before } };
   }
+  // Measures with and without the change in one go, so nothing flickers on screen.
+  function check() {
+    if (!target?.el.isConnected) return { gone: true };
+    const { el } = target, change = last, scroll = [scrollX, scrollY];
+    // Without this, a page with CSS transitions would be measured halfway through one.
+    const still = new CSSStyleSheet();
+    still.replaceSync('*, *::before, *::after { transition: none !important; }');
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, still];
+    try {
+      if (change) preview({ ...change, keyframes: [] }); // our own animations stand still too
+      const now = PPCheck.measure(el);
+      restore();
+      const found = PPCheck.compare(change ? PPCheck.measure(el) : now, now, el);
+      return { found };
+    } finally {
+      if (change) preview(change);
+      el.getBoundingClientRect(); // settle the styles before transitions are allowed again
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter(x => x !== still);
+      scrollTo({ left: scroll[0], top: scroll[1], behavior: 'instant' });
+    }
+  }
   function setTarget(el) {
     target = { el, text: textNode(el)?.nodeValue ?? null, before: {}, wrapped: [] };
     last = null;
   }
   chrome.runtime.onMessage.addListener((m, _sender, reply) => {
     if (m.type === 'pp:preview') reply(preview(m.change));
+    else if (m.type === 'pp:check') reply(check());
     else if (m.type === 'pp:clear') { restore(); last = null; reply({}); }
   });
 

@@ -11,7 +11,7 @@
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
-      "js": ["content/inspect.js"],
+      "js": ["content/check.js", "content/inspect.js"],
       "all_frames": true,
       "run_at": "document_idle"
     },
