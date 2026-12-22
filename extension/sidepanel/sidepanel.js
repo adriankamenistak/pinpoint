@@ -6,6 +6,7 @@ let dest = null;       // tab and frame the element lives in
 let turns = [];        // chat so far: { request, reply, change, hidden }
 let before = {};       // original value of every previewed CSS property
 let abort = null;      // set while the AI is answering
+let leftAlone = new Set(); // layout findings the last automatic repair decided to keep
 let picking = false;   // the preview is hidden while picking, so nothing may touch it
 
 const say = t => { $('#status').textContent = t; };
@@ -52,18 +53,21 @@ $('#check').addEventListener('click', async () => {
   const mine = cap, { found, gone } = await toPage({ type: 'pp:check' });
   if (cap !== mine) return;
   if (gone) return say(GONE);
+  showFound(found);
+  scrollTo(0, 0);
+});
+function showFound(found) {
   const box = $('#found'), line = (tag, text, cls = '') => Object.assign(document.createElement(tag), { textContent: text, className: cls });
   const ul = items => { const u = document.createElement('ul'); u.append(...items.map(f => line('li', f.text))); return u; };
   const more = (summary, items) => { const d = document.createElement('details'); d.append(line('summary', summary), ul(items)); return d; };
-  const fresh = found.filter(f => !f.old), old = found.filter(f => f.old);
-  const top = turns.length ? fresh : old; // before any change, what is already there is the answer
+  const old = found.filter(f => f.old);
+  const top = turns.length ? found.filter(f => !f.old) : old; // before any change, what is already there is the answer
   box.replaceChildren(line('b', top.length ? `⚠️ ${top.length} to look at` : '✅ Layout is fine'));
   if (top.length) box.append(ul(top.slice(0, 5)));
   if (top.length > 5) box.append(more(`${top.length - 5} more`, top.slice(5)));
   if (turns.length && old.length) box.append(more(`${old.length} from before your change`, old));
   box.hidden = false;
-  scrollTo(0, 0);
-});
+}
 
 /* ─── chat ─── */
 function bubble(cls, text) {
@@ -82,8 +86,8 @@ function render(pending) {
   $('#hint').textContent = h.source ? `Source: ${h.source}` : h.components?.length ? `Component: ${h.components[0]}` : '';
   $('#log').replaceChildren();
   for (const t of turns) {
-    bubble('me', t.request);
-    bubble('ai', t.reply);
+    if (!t.auto) bubble('me', t.request);
+    bubble('ai', t.auto ? `🔧 ${t.reply}` : t.reply);
     if (t.hidden) {
       const d = document.createElement('details'), sum = document.createElement('summary');
       d.className = 'note muted';
@@ -105,6 +109,59 @@ const toPage = async msg => {
 };
 const GONE = 'Element is gone. Pick it again.';
 
+// One AI answer: asks, previews it, and returns it as a turn. Returns null when another element was picked meanwhile.
+async function answer(mine, request, found) {
+  const { reply, ...change } = await AI.generate({
+    system: PP.SYSTEM, content: PP.aiContent(cap, turns, request, shotB64, found), signal: mine.signal
+  });
+  if (abort !== mine) return null;
+  const shown = await toPage({ type: 'pp:preview', change });
+  if (abort !== mine) return null;
+  const hidden = [];
+  if (!shown.gone) {
+    // Keep only what the page accepted (no invalid CSS, no links), so nothing else reaches the coding agent.
+    const count = c => c.styles.length + c.words.length + [...c.rules, ...c.keyframes.flatMap(k => k.frames)].reduce((n, x) => n + x.styles.length, 0);
+    const asked = count(change);
+    for (const k of ['styles', 'words', 'rules', 'keyframes']) change[k] = shown[k];
+    before = shown.before;
+    const dropped = asked - count(change);
+    if (dropped) hidden.push(`${dropped} left out (doesn't work here)`);
+    if (shown.skippedTexts) hidden.push('the new text');
+  }
+  if (change.notes) hidden.push(change.notes);
+  return { request, reply, change, hidden: hidden.join('; '), auto: !!found, gone: !!shown.gone };
+}
+
+const fresh = found => found.filter(f => !f.old).map(f => f.text);
+
+// Checks the layout after a change and lets the AI repair it, once. The repair is its own turn, so Undo
+// takes back only the repair. It is kept only if it really leaves fewer problems.
+async function autoFix(mine) {
+  const check = async () => (await toPage({ type: 'pp:check' })).found;
+  let found = await check();
+  if (!found || abort !== mine) return;
+  // What the last repair left alone is there on purpose: asking again would only cost money.
+  if (fresh(found).some(t => !leftAlone.has(t))) {
+    say('Fixing layout…');
+    const oldBefore = before;
+    const turn = await answer(mine, '', fresh(found));
+    if (!turn) return;
+    if (turn.gone) throw new Error(GONE);
+    const after = await check();
+    if (abort !== mine) return;
+    if (after && fresh(after).length < fresh(found).length) {
+      turns.push(turn);
+      found = after;
+    } else {
+      before = oldBefore;
+      await toPage({ type: 'pp:preview', change: PP.current(turns) });
+      if (abort !== mine) return;
+    }
+    leftAlone = new Set(fresh(found));
+  }
+  return found;
+}
+
 async function send() {
   const request = $('#request').value.trim();
   if (!cap || !request || abort) return;
@@ -112,34 +169,32 @@ async function send() {
   refreshConn();
   render(request);
   say('Thinking…');
+  let found, problem = '';
   try {
-    const { reply, ...change } = await AI.generate({
-      system: PP.SYSTEM, content: PP.aiContent(cap, turns, request, shotB64), signal: mine.signal
-    });
-    const shown = await toPage({ type: 'pp:preview', change });
-    if (abort !== mine) return; // another element was picked meanwhile
-    const hidden = [];
-    if (!shown.gone) {
-      // Keep only what the page accepted (no invalid CSS, no links), so nothing else reaches the coding agent.
-      const count = c => c.styles.length + c.words.length + [...c.rules, ...c.keyframes.flatMap(k => k.frames)].reduce((n, x) => n + x.styles.length, 0);
-      const asked = count(change);
-      for (const k of ['styles', 'words', 'rules', 'keyframes']) change[k] = shown[k];
-      before = shown.before;
-      const dropped = asked - count(change);
-      if (dropped) hidden.push(`${dropped} left out (doesn't work here)`);
-      if (shown.skippedTexts) hidden.push('the new text');
-    }
-    if (change.notes) hidden.push(change.notes);
-    turns.push({ request, reply, change, hidden: hidden.join('; ') });
+    const turn = await answer(mine, request);
+    if (!turn) return;
+    turns.push(turn);
     $('#request').value = '';
-    say(shown.gone ? GONE : '');
+    render();
+    if (turn.gone) problem = GONE;
+    else {
+      try { found = await autoFix(mine); }
+      catch (e) {
+        if (abort !== mine) return;
+        problem = `Layout not fixed. ${e.message}`; // the change itself is fine and stays
+        await toPage({ type: 'pp:preview', change: PP.current(turns) });
+      }
+    }
   } catch (e) {
     if (abort !== mine) return;
-    say(e.message); // the request stays in the box, ready to retry
+    problem = e.message; // the request stays in the box, ready to retry
   }
+  if (abort !== mine) return;
   abort = null;
+  say(problem);
   refreshConn();
   render();
+  if (found) showFound(found);
 }
 $('#gen').addEventListener('click', send);
 $('#request').addEventListener('keydown', e => {
@@ -190,6 +245,7 @@ chrome.runtime.onMessage.addListener((m, sender) => {
   cap = m.data;
   dest = from;
   turns = [];
+  leftAlone = new Set();
   before = {};
   say('');
   refreshConn();

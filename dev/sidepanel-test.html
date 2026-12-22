@@ -18,12 +18,12 @@ window.chrome = {
     sendMessage: async (tabId, m, { frameId }) => {
       window.__toPage.push({ tabId, frameId, ...m });
       if (window.__gone) throw new Error('Receiving end does not exist.');
-      if (m.type === 'pp:check') return { found: window.__found };
+      if (m.type === 'pp:check') return { found: window.__founds.length ? window.__founds.shift() : window.__found };
       return m.type === 'pp:preview' ? { ...m.change, styles: m.change.styles.filter(x => x.property !== 'bad'), skippedTexts: 0, before: { color: 'black' } } : {};
     }
   }
 };
-window.__toPage = [];
+window.__toPage = []; window.__found = []; window.__founds = [];
 window.__emit = (m, sender) => msgLis.forEach(f => f(m, sender));
 window.__calls = [];
 window.__mode = 'ok';
@@ -37,7 +37,7 @@ window.fetch = async (url, init) => {
   const stop = stop_reason => ({ type: 'message_delta', delta: { stop_reason } });
   const text = t => [{ type: 'content_block_start', content_block: { type: 'text', text: '' } },
     { type: 'content_block_delta', delta: { type: 'text_delta', text: t.slice(0, 9) } }, { type: 'content_block_delta', delta: { type: 'text_delta', text: t.slice(9) } }];
-  const answer = JSON.stringify(window.__answer);
+  const answer = JSON.stringify(window.__answers?.shift() ?? window.__answer);
   const evs = {
     refusal: [stop('refusal')],
     schema: [...text(answer), stop('schema_enforcement_failed')],
@@ -64,7 +64,8 @@ window.__test = async () => {
   await ask('make it green', 'ok', A('green'));
   const body = __calls.at(-1).body;
   check('request uses the schema', body.output_config.format.type === 'json_schema' && body.messages.length === 1);
-  check('preview went to the right tab and frame', __toPage.at(-1).tabId === 7 && __toPage.at(-1).frameId === 3 && __toPage.at(-1).change.styles[0].value === 'green');
+  const shown = __toPage.findLast(m => m.type === 'pp:preview');
+  check('preview went to the right tab and frame', shown.tabId === 7 && shown.frameId === 3 && shown.change.styles[0].value === 'green');
   check('reply shown, box emptied', $('#log .ai').textContent === 'Now green' && $('#request').value === '');
   await ask('a bit darker', 'ok', A('darkgreen', { words: [{ in: '&', name: 'pp-w', text: 'Buy' }], texts: [{ in: '@n1', text: 'Hi' }], rules: [{ selector: '@n1:hover', styles: [{ property: 'color', value: 'red' }] }, { selector: '& .pp-w', styles: [{ property: 'animation', value: 'pp-g 1s' }] }], keyframes: [{ name: 'pp-g', frames: [{ at: '50%', styles: [{ property: 'opacity', value: '0' }] }] }], notes: 'add a hover state', styles: [{ property: 'color', value: 'darkgreen' }, { property: 'bad', value: 'x' }] }));
   const sent = __calls.at(-1).body.messages[0].content.at(-1).text, out = $('#out').textContent;
@@ -91,10 +92,27 @@ window.__test = async () => {
   for (const mode of ['restarted', 'continued']) { await ask('x', mode, A(mode)); check('fallback ' + mode, $('#log .ai:last-of-type').textContent === 'Now ' + mode); }
   __gone = true; await ask('x', 'ok', A('blue')); __gone = false;
   check('gone element is explained', $('#status').textContent.includes('gone'));
+  // Automatic layout repair
+  const bad = t => ({ text: t, old: false }), calls = () => __calls.length;
+  await pick(9); let n = calls();
+  __founds = [[bad('A'), bad('B')], [bad('B')]]; __answers = [A('green'), A('lime')];
+  await ask('make it green', 'ok');
+  check('damage is repaired once, by itself', calls() === n + 2 && $('#log').textContent.includes('🔧 Now lime') && $('#out').textContent.includes('`lime`') && $('#found').textContent.includes('B'));
+  check('the repair is told what broke', __calls.at(-1).body.messages[0].content.at(-1).text.includes('<layout_check>\n- A\n- B'));
+  check('the task quotes only your words', $('#out').textContent.includes('> make it green') && !$('#out').textContent.includes('>\n>'));
+  $('#undo').click(); await wait();
+  check('undo takes back only the repair', __toPage.at(-1).change.styles[0].value === 'green' && $('#log .me').textContent === 'make it green');
+  n = calls(); __founds = [[bad('B')]]; await ask('x', 'ok', A('teal'));
+  check('what was left alone is not paid for again', calls() === n + 1);
+  n = calls(); __founds = [[bad('C')], [bad('C'), bad('D')]]; __answers = [A('navy'), A('pink')]; await ask('x', 'ok');
+  check('a repair that does not help is dropped', calls() === n + 2 && __toPage.at(-1).change.styles[0].value === 'navy' && !$('#log').textContent.includes('pink'));
+  __founds = [[bad('E')]]; __answers = [A('gold'), { nonsense: 1 }]; await ask('x', 'ok');
+  check('a failed repair keeps your change', $('#log').textContent.includes('Now gold') && $('#status').textContent.startsWith('Layout not fixed') && !$('#gen').disabled);
+  __answers = null; __founds = [];
   await ask('slow', 'hang'); check('busy while thinking', $('#gen').disabled && $('#undo').disabled);
   await pick(8);
   check('new pick resets the chat', !$('#log').children.length && !$('#gen').disabled && $('#status').textContent === '' && $('#result').hidden);
-  check('old tab told to clear', __toPage.at(-1).type === 'pp:clear' && __toPage.at(-1).tabId === 7);
+  check('old tab told to clear', __toPage.at(-1).type === 'pp:clear' && __toPage.at(-1).tabId === 9);
   await ask('x', 'ok', A('green')); $('#undo').click(); await wait();
   check('undoing everything clears the page', __toPage.at(-1).type === 'pp:clear' && $('#result').hidden);
   return ok;
