@@ -46,7 +46,10 @@ function buttons() {
   $('#check').disabled = !cap || busy;
   $('#undo').disabled = !turns.length || busy;
   $('#copy').disabled = $('#result').hidden;
+  $('#send').disabled = $('#result').hidden || busy;
 }
+
+const line = (tag, text, cls = '') => Object.assign(document.createElement(tag), { textContent: text, className: cls });
 
 /* ─── layout check ─── */
 $('#check').addEventListener('click', async () => {
@@ -57,7 +60,7 @@ $('#check').addEventListener('click', async () => {
   scrollTo(0, 0);
 });
 function showFound(found) {
-  const box = $('#found'), line = (tag, text, cls = '') => Object.assign(document.createElement(tag), { textContent: text, className: cls });
+  const box = $('#found');
   const ul = items => { const u = document.createElement('ul'); u.append(...items.map(f => line('li', f.text))); return u; };
   const more = (summary, items) => { const d = document.createElement('details'); d.append(line('summary', summary), ul(items)); return d; };
   const old = found.filter(f => f.old);
@@ -257,5 +260,61 @@ chrome.runtime.onMessage.addListener((m, sender) => {
 $('#copy').addEventListener('click', async () => {
   await navigator.clipboard.writeText($('#out').textContent);
   $('#copy').textContent = 'Copied ✓';
-  setTimeout(() => { $('#copy').textContent = 'Copy prompt'; }, 1500);
+  setTimeout(() => { $('#copy').textContent = 'Copy'; }, 1500);
+});
+
+/* ─── send to the coding agent, through the helper it runs ─── */
+const HELPER = 'http://127.0.0.1:7391';
+async function helper(route, body = {}) {
+  let res;
+  try { res = await fetch(HELPER + route, { method: 'POST', body: JSON.stringify(body) }); }
+  catch { throw new Error('Not connected. Open Claude Code or Cursor first.'); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`Not sent. ${data.error || res.status}`);
+  return data;
+}
+
+let polling = null;
+async function refreshSent() {
+  clearTimeout(polling);
+  let changes;
+  try { ({ changes } = await helper('/list')); } catch { changes = null; }
+  if (changes) {
+    const waiting = changes.filter(c => c.status === 'waiting'), done = changes.filter(c => c.status === 'done').slice(-3);
+    const ul = document.createElement('ul');
+    ul.append(...waiting.map(c => line('li', `⏳ ${c.title}`)), ...done.reverse().map(c => line('li', `✅ ${c.title}${c.summary ? ` · ${c.summary}` : ''}`)));
+    $('#sent').replaceChildren(line('b', waiting.length ? 'Now type "apply pinpoint" in Claude Code' : 'Sent changes'), ul);
+    $('#sent').hidden = !ul.children.length;
+  }
+  // Keep looking only while something can still change.
+  if (!changes ? !$('#sent').hidden : changes.some(c => c.status === 'waiting')) polling = setTimeout(refreshSent, 3000);
+}
+refreshSent();
+
+$('#send').addEventListener('click', async () => {
+  const mine = abort = new AbortController(); // nothing else may change the preview meanwhile
+  refreshConn();
+  buttons();
+  const title = turns.filter(t => !t.auto).map(t => t.request).join(', ');
+  try {
+    await helper('/add', { title, page: cap.page, prompt: $('#out').textContent });
+  } catch (e) {
+    if (abort !== mine) return;
+    abort = null;
+    refreshConn();
+    buttons();
+    return say(e.message); // the chat stays, so Copy still works
+  }
+  refreshSent();
+  if (abort !== mine) return;
+  // From here on the page shows the real code again, and the agent is about to change it: start over.
+  await toPage({ type: 'pp:clear' });
+  if (abort !== mine) return;
+  abort = null;
+  cap = null;
+  turns = [];
+  $('#main').hidden = $('#result').hidden = true;
+  $('#empty').hidden = false;
+  refreshConn();
+  buttons();
 });

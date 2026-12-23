@@ -2,9 +2,8 @@
 * { box-sizing: border-box; }
 body { margin:0; padding:12px; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui,sans-serif; }
 header { position:sticky; top:0; z-index:1; display:flex; flex-wrap:wrap; gap:6px; margin:-12px -12px 12px; padding:10px 12px; background:var(--bg); border-bottom:1px solid var(--line); }
-#found { margin-bottom:12px; }
-#found p { margin:0; }
-#found ul { margin:0; padding-left:18px; }
+#found, #sent { margin-bottom:12px; }
+#found ul, #sent ul { margin:0; padding-left:18px; }
 main { display:flex; flex-direction:column; gap:4px; }
 label { font-weight:600; margin-top:14px; }
 main > .row { margin-top:8px; }

@@ -29,7 +29,13 @@ window.__calls = [];
 window.__mode = 'ok';
 const sse = evs => evs.map(e => 'event: x\ndata: ' + JSON.stringify(e) + '\n\n').join('');
 const realFetch = window.fetch;
+window.__helper = { on: true, changes: [] };
 window.fetch = async (url, init) => {
+  if (String(url).startsWith('http://127.0.0.1:7391')) {
+    if (!__helper.on) throw new TypeError('Failed to fetch');
+    if (url.endsWith('/add')) { const b = JSON.parse(init.body); __helper.changes.push({ id: 'c' + __helper.changes.length, status: 'waiting', ...b }); }
+    return new Response(JSON.stringify({ changes: __helper.changes }), { status: 200 });
+  }
   if (!String(url).includes('api.anthropic.com')) return realFetch(url, init);
   window.__calls.push({ url, headers: init.headers, body: JSON.parse(init.body) });
   if (window.__mode === '401') return new Response(JSON.stringify({ error: { message: 'invalid x-api-key' } }), { status: 401 });
@@ -109,6 +115,21 @@ window.__test = async () => {
   __founds = [[bad('E')]]; __answers = [A('gold'), { nonsense: 1 }]; await ask('x', 'ok');
   check('a failed repair keeps your change', $('#log').textContent.includes('Now gold') && $('#status').textContent.startsWith('Layout not fixed') && !$('#gen').disabled);
   __answers = null; __founds = [];
+  // Send
+  await pick(9); check('nothing to send yet', $('#send').disabled);
+  await ask('make it green', 'ok', A('green')); await ask('darker', 'ok', A('darkgreen'));
+  __helper.on = false; $('#send').click(); await wait();
+  check('no helper: says so and keeps everything', $('#status').textContent.includes('Open Claude Code') && $('#log').children.length === 4 && !$('#send').disabled && !$('#copy').disabled && !$('#gen').disabled);
+  const task = $('#out').textContent;
+  __helper.on = true; $('#send').click(); await wait();
+  check('sends exactly the shown prompt', __helper.changes.length === 1 && __helper.changes[0].prompt === task && __helper.changes[0].title === 'make it green, darker');
+  check('preview is cleared and the chat starts over', __toPage.at(-1).type === 'pp:clear' && $('#main').hidden && !$('#empty').hidden && $('#send').disabled && $('#check').disabled);
+  check('waiting change is listed with the next step', $('#sent').textContent.includes('apply pinpoint') && $('#sent').textContent.includes('⏳ make it green'));
+  Object.assign(__helper.changes[0], { status: 'done', summary: 'a.css:3' });
+  await new Promise(r => setTimeout(r, 3200));
+  check('done shows up by itself', $('#sent').textContent.includes('✅ make it green, darker · a.css:3'));
+  await pick(9); await ask('x', 'ok', A('green'));
+  check('works again after sending', !$('#main').hidden && !$('#send').disabled);
   await ask('slow', 'hang'); check('busy while thinking', $('#gen').disabled && $('#undo').disabled);
   await pick(8);
   check('new pick resets the chat', !$('#log').children.length && !$('#gen').disabled && $('#status').textContent === '' && $('#result').hidden);

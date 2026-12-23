@@ -11,7 +11,8 @@
     <button id="pick" class="primary">Pick element</button>
     <button id="check" title="Did anything move, collide or get uneven?" disabled>Check</button>
     <button id="undo" disabled>Undo</button>
-    <button id="copy" disabled>Copy prompt</button>
+    <button id="copy" title="Copy the prompt for any other AI tool" disabled>Copy</button>
+    <button id="send" title="Send to Claude Code or Cursor" disabled>Send</button>
   </header>
 
   <details id="connect">
@@ -27,6 +28,8 @@
       <button id="signIn" disabled>Sign in (coming soon)</button>
     </div>
   </details>
+
+  <section id="sent" class="card" role="status" hidden></section>
 
   <p id="empty" class="muted">Click <b>Pick element</b>, then click the page.</p>
 
