@@ -13,26 +13,130 @@ window.chrome = {
     onChanged: { addListener: f => changeLis.push(f) }
   },
   runtime: { onMessage: { addListener: f => msgLis.push(f) } },
-  tabs: { captureVisibleTab: async () => { throw new Error('no tab in test'); } }
+  tabs: {
+    captureVisibleTab: async () => { throw new Error('no tab in test'); },
+    sendMessage: async (tabId, m, { frameId }) => {
+      window.__toPage.push({ tabId, frameId, ...m });
+      if (window.__gone) throw new Error('Receiving end does not exist.');
+      if (m.type === 'pp:check') return { found: window.__founds.length ? window.__founds.shift() : window.__found };
+      return m.type === 'pp:preview' ? { ...m.change, styles: m.change.styles.filter(x => x.property !== 'bad'), skippedTexts: 0, before: { color: 'black' } } : {};
+    }
+  }
 };
-window.__emit = m => msgLis.forEach(f => f(m));
+window.__toPage = []; window.__found = []; window.__founds = [];
+window.__emit = (m, sender) => msgLis.forEach(f => f(m, sender));
 window.__calls = [];
 window.__mode = 'ok';
 const sse = evs => evs.map(e => 'event: x\ndata: ' + JSON.stringify(e) + '\n\n').join('');
 const realFetch = window.fetch;
+window.__helper = { on: true, changes: [] };
 window.fetch = async (url, init) => {
+  if (String(url).startsWith('http://127.0.0.1:7391')) {
+    if (!__helper.on) throw new TypeError('Failed to fetch');
+    if (url.endsWith('/add')) { const b = JSON.parse(init.body); __helper.changes.push({ id: 'c' + __helper.changes.length, status: 'waiting', ...b }); }
+    return new Response(JSON.stringify({ changes: __helper.changes }), { status: 200 });
+  }
   if (!String(url).includes('api.anthropic.com')) return realFetch(url, init);
   window.__calls.push({ url, headers: init.headers, body: JSON.parse(init.body) });
   if (window.__mode === '401') return new Response(JSON.stringify({ error: { message: 'invalid x-api-key' } }), { status: 401 });
-  const evs = window.__mode === 'refusal'
-    ? [{ type: 'message_delta', delta: { stop_reason: 'refusal' } }]
-    : [{ type: 'content_block_delta', delta: { type: 'thinking_delta', thinking: 'hmm' } },
-       { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Make the ' } },
-       { type: 'content_block_delta', delta: { type: 'text_delta', text: '"Learn more" button green.' } },
-       { type: 'message_delta', delta: { stop_reason: 'end_turn' } }];
+  if (window.__mode === 'hang') return new Promise((_, no) => init.signal.addEventListener('abort', () => no(new DOMException('x', 'AbortError'))));
+  const stop = stop_reason => ({ type: 'message_delta', delta: { stop_reason } });
+  const text = t => [{ type: 'content_block_start', content_block: { type: 'text', text: '' } },
+    { type: 'content_block_delta', delta: { type: 'text_delta', text: t.slice(0, 9) } }, { type: 'content_block_delta', delta: { type: 'text_delta', text: t.slice(9) } }];
+  const answer = JSON.stringify(window.__answers?.shift() ?? window.__answer);
+  const evs = {
+    refusal: [stop('refusal')],
+    schema: [...text(answer), stop('schema_enforcement_failed')],
+    badjson: [...text('{"reply": "x'), stop('end_turn')],
+    restarted: [...text('{"reply": "x'), { type: 'content_block_start', content_block: { type: 'fallback' } }, ...text(answer), stop('end_turn')],
+    continued: [...text(answer.slice(0, 20)), { type: 'content_block_start', content_block: { type: 'fallback' } }, ...text(answer.slice(20)), stop('end_turn')]
+  }[window.__mode] || [{ type: 'content_block_start', content_block: { type: 'thinking', thinking: '' } },
+    { type: 'content_block_delta', delta: { type: 'thinking_delta', thinking: 'hmm' } }, ...text(answer), stop('end_turn')];
   const body = sse(evs), mid = Math.floor(body.length / 2), enc = new TextEncoder();
   // Split mid-event on purpose to exercise the buffer handling.
   return new Response(new ReadableStream({ start(c) { c.enqueue(enc.encode(body.slice(0, mid))); c.enqueue(enc.encode(body.slice(mid))); c.close(); } }), { status: 200 });
+};
+
+// Self-check: run __test() in the console once the panel has loaded.
+window.__test = async () => {
+  const ok = [], check = (name, v) => { ok.push(`${v ? 'ok  ' : 'FAIL'} ${name}`); };
+  const $ = s => document.querySelector(s), wait = () => new Promise(r => setTimeout(r, 60));
+  const data = { selector: '#b', label: 'button#b', size: { w: 90, h: 30 }, vp: { w: 1200, name: 'Desktop' }, html: '<button id="b">Buy</button>', computed: { color: 'black' }, text: 'Buy', hint: {}, page: 'http://localhost/', rect: null, nearby: [1, 2].map(i => ({ ref: 'n' + i, where: 'left', selector: '#near' + i, label: 'a', size: { w: 1, h: 1 }, html: '<a>', computed: {}, hint: {} })) };
+  const pick = async (tab = 7) => { __emit({ type: 'pp:captured', data }, { tab: { id: tab }, frameId: 3 }); await wait(); };
+  const ask = async (t, mode, answer) => { __mode = mode; __answer = answer; $('#request').value = t; $('#gen').click(); await wait(); };
+  const A = (value, extra) => ({ reply: 'Now ' + value, styles: [{ property: 'color', value }], words: [], rules: [], keyframes: [], texts: [], notes: null, ...extra });
+  await chrome.storage.local.set({ pp_api_key: 'test' }); await pick();
+  check('ready, nothing to send yet', !$('#gen').disabled && $('#result').hidden && $('#undo').disabled && $('#copy').disabled && !$('#check').disabled);
+  await ask('make it green', 'ok', A('green'));
+  const body = __calls.at(-1).body;
+  check('request uses the schema', body.output_config.format.type === 'json_schema' && body.messages.length === 1);
+  const shown = __toPage.findLast(m => m.type === 'pp:preview');
+  check('preview went to the right tab and frame', shown.tabId === 7 && shown.frameId === 3 && shown.change.styles[0].value === 'green');
+  check('reply shown, box emptied', $('#log .ai').textContent === 'Now green' && $('#request').value === '');
+  await ask('a bit darker', 'ok', A('darkgreen', { words: [{ in: '&', name: 'pp-w', text: 'Buy' }], texts: [{ in: '@n1', text: 'Hi' }], rules: [{ selector: '@n1:hover', styles: [{ property: 'color', value: 'red' }] }, { selector: '& .pp-w', styles: [{ property: 'animation', value: 'pp-g 1s' }] }], keyframes: [{ name: 'pp-g', frames: [{ at: '50%', styles: [{ property: 'opacity', value: '0' }] }] }], notes: 'add a hover state', styles: [{ property: 'color', value: 'darkgreen' }, { property: 'bad', value: 'x' }] }));
+  const sent = __calls.at(-1).body.messages[0].content.at(-1).text, out = $('#out').textContent;
+  check('second turn carries history', sent.includes('- make it green') && sent.includes('"value":"green"'));
+  check('task has before, after, words, notes', out.includes('`black` → `darkgreen`') && out.includes('> make it green') && out.includes('add a hover state'));
+  check('task has words, rules and animation', out.includes('Wrap the words "Buy"') && out.includes('& .pp-w { animation: pp-g 1s; }') && out.includes('50% { opacity: 0; }'));
+  check('task lists only the neighbour that changes', out.includes('change 2 UI elements') && out.includes('Text in `@n1`: "Hi"') && out.includes('@n1:hover { color: red; }') && out.includes('#near1') && !out.includes('#near2'));
+  check('AI is told about both neighbours', sent.includes('@n1 (left)') && sent.includes('#near2'));
+  check('refused style left out', !out.includes('bad') && $('#log .note').textContent.includes('left out'));
+  __found = [{ text: 'Moved 4px down: "X"', old: false }, { text: 'Uneven', old: true }]; $('#check').click(); await wait();
+  check('check lists new and old problems', !$('#found').hidden && $('#found b').textContent.includes('1 to look at') && $('#found').textContent.includes('1 from before') && !$('#copy').disabled);
+  __found = []; $('#check').click(); await wait();
+  check('clean check says so', $('#found').textContent.includes('fine'));
+  await chrome.storage.local.set({ pp_inspect: true });
+  check('buttons wait while picking', $('#check').disabled && $('#undo').disabled);
+  await chrome.storage.local.set({ pp_inspect: false });
+  $('#undo').click(); await wait();
+  check('undo hides the old check', $('#found').hidden);
+  check('undo returns to the first change', __toPage.at(-1).change.styles[0].value === 'green' && $('#out').textContent.includes('→ `green`'));
+  for (const [mode, msg] of [['refusal', 'declined'], ['schema', 'Unusable'], ['badjson', 'Unusable'], ['401', 'rejected']]) {
+    await ask('keep me', mode, A('red'));
+    check(mode + ' explains itself, keeps the request', $('#status').textContent.includes(msg) && $('#request').value === 'keep me' && !$('#gen').disabled && $('#log').children.length === 2);
+  }
+  for (const mode of ['restarted', 'continued']) { await ask('x', mode, A(mode)); check('fallback ' + mode, $('#log .ai:last-of-type').textContent === 'Now ' + mode); }
+  __gone = true; await ask('x', 'ok', A('blue')); __gone = false;
+  check('gone element is explained', $('#status').textContent.includes('gone'));
+  // Automatic layout repair
+  const bad = t => ({ text: t, old: false }), calls = () => __calls.length;
+  await pick(9); let n = calls();
+  __founds = [[bad('A'), bad('B')], [bad('B')]]; __answers = [A('green'), A('lime')];
+  await ask('make it green', 'ok');
+  check('damage is repaired once, by itself', calls() === n + 2 && $('#log').textContent.includes('🔧 Now lime') && $('#out').textContent.includes('`lime`') && $('#found').textContent.includes('B'));
+  check('the repair is told what broke', __calls.at(-1).body.messages[0].content.at(-1).text.includes('<layout_check>\n- A\n- B'));
+  check('the task quotes only your words', $('#out').textContent.includes('> make it green') && !$('#out').textContent.includes('>\n>'));
+  $('#undo').click(); await wait();
+  check('undo takes back only the repair', __toPage.at(-1).change.styles[0].value === 'green' && $('#log .me').textContent === 'make it green');
+  n = calls(); __founds = [[bad('B')]]; await ask('x', 'ok', A('teal'));
+  check('what was left alone is not paid for again', calls() === n + 1);
+  n = calls(); __founds = [[bad('C')], [bad('C'), bad('D')]]; __answers = [A('navy'), A('pink')]; await ask('x', 'ok');
+  check('a repair that does not help is dropped', calls() === n + 2 && __toPage.at(-1).change.styles[0].value === 'navy' && !$('#log').textContent.includes('pink'));
+  __founds = [[bad('E')]]; __answers = [A('gold'), { nonsense: 1 }]; await ask('x', 'ok');
+  check('a failed repair keeps your change', $('#log').textContent.includes('Now gold') && $('#status').textContent.startsWith('Layout not fixed') && !$('#gen').disabled);
+  __answers = null; __founds = [];
+  // Send
+  await pick(9); check('nothing to send yet', $('#send').disabled);
+  await ask('make it green', 'ok', A('green')); await ask('darker', 'ok', A('darkgreen'));
+  __helper.on = false; $('#send').click(); await wait();
+  check('no helper: says so and keeps everything', $('#status').textContent.includes('Open Claude Code') && $('#log').children.length === 4 && !$('#send').disabled && !$('#copy').disabled && !$('#gen').disabled);
+  const task = $('#out').textContent;
+  __helper.on = true; $('#send').click(); await wait();
+  check('sends exactly the shown prompt', __helper.changes.length === 1 && __helper.changes[0].prompt === task && __helper.changes[0].title === 'make it green, darker');
+  check('preview is cleared and the chat starts over', __toPage.at(-1).type === 'pp:clear' && $('#main').hidden && !$('#empty').hidden && $('#send').disabled && $('#check').disabled);
+  check('waiting change is listed with the next step', $('#sent').textContent.includes('apply pinpoint') && $('#sent').textContent.includes('⏳ make it green'));
+  Object.assign(__helper.changes[0], { status: 'done', summary: 'a.css:3' });
+  await new Promise(r => setTimeout(r, 3200));
+  check('done shows up by itself', $('#sent').textContent.includes('✅ make it green, darker · a.css:3'));
+  await pick(9); await ask('x', 'ok', A('green'));
+  check('works again after sending', !$('#main').hidden && !$('#send').disabled);
+  await ask('slow', 'hang'); check('busy while thinking', $('#gen').disabled && $('#undo').disabled);
+  await pick(8);
+  check('new pick resets the chat', !$('#log').children.length && !$('#gen').disabled && $('#status').textContent === '' && $('#result').hidden);
+  check('old tab told to clear', __toPage.at(-1).type === 'pp:clear' && __toPage.at(-1).tabId === 9);
+  await ask('x', 'ok', A('green')); $('#undo').click(); await wait();
+  check('undoing everything clears the page', __toPage.at(-1).type === 'pp:clear' && $('#result').hidden);
+  return ok;
 };
 </script>
 <script>

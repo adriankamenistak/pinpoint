@@ -3,7 +3,7 @@
 // shortcut: raw fetch instead of the SDK because the extension has no build step; bundle the SDK if one is added.
 window.AI = (() => {
   const KEY = 'pp_api_key';
-  const MODEL = 'claude-opus-5-5';
+  const MODEL = 'claude-opus-5-6';
 
   const getKey = async () => (await chrome.storage.local.get(KEY))[KEY] || '';
   const setKey = k => chrome.storage.local.set({ [KEY]: k.trim() });
@@ -11,7 +11,7 @@ window.AI = (() => {
 
   async function transport() {
     const key = await getKey();
-    if (!key) throw new Error('Add your Anthropic API key first.');
+    if (!key) throw new Error('Add your API key first.');
     return {
       url: 'https://api.anthropic.com/v1/messages',
       headers: {
@@ -26,16 +26,30 @@ window.AI = (() => {
     };
   }
 
-  // Streams the reply; onText gets each new piece. Resolves with the full text.
-  async function generate({ system, content, onText, signal }) {
+  // The whole visible change so far, as data. The page applies it; nothing here is ever run as code.
+  const obj = properties => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
+  const str = { type: 'string' }, list = fields => ({ type: 'array', items: obj(fields) });
+  const css = list({ property: str, value: str });
+  const SCHEMA = obj({
+    reply: str,
+    styles: css,
+    words: list({ in: str, name: str, text: str }),
+    rules: list({ selector: str, styles: css }),
+    keyframes: list({ name: str, frames: list({ at: str, styles: css }) }),
+    texts: list({ in: str, text: str }),
+    notes: { type: ['string', 'null'] }
+  });
+
+  // Streamed so long answers don't time out, but only parsed once complete: half a change is useless.
+  async function generate({ system, content, signal }) {
     const t = await transport();
     const res = await fetch(t.url, {
       method: 'POST', headers: t.headers, signal,
       body: JSON.stringify({
         model: MODEL,
-        max_tokens: 8000,
+        max_tokens: 16000,
         stream: true,
-        output_config: { effort: 'low' }, // rewriting a short prompt does not need deep reasoning
+        output_config: { effort: 'low', format: { type: 'json_schema', schema: SCHEMA } }, // small edits, no deep reasoning
         fallbacks: 'default',
         system,
         messages: [{ role: 'user', content }]
@@ -44,11 +58,12 @@ window.AI = (() => {
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       const msg = err.error?.message || res.statusText;
-      throw new Error(res.status === 401 ? 'The API key was rejected. Check it and try again.' : `API error ${res.status}: ${msg}`);
+      throw new Error(res.status === 401 ? 'API key rejected. Paste it again.' : `API error ${res.status}: ${msg}`);
     }
 
     const reader = res.body.getReader(), dec = new TextDecoder();
-    let buf = '', full = '', stop = null;
+    const blocks = [];
+    let buf = '', stop = null;
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
@@ -58,13 +73,19 @@ window.AI = (() => {
       for (const line of lines) {
         if (!line.startsWith('data: ')) continue;
         let ev; try { ev = JSON.parse(line.slice(6)); } catch { continue; }
-        if (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta') { full += ev.delta.text; onText?.(ev.delta.text); }
+        if (ev.type === 'content_block_start' && ev.content_block?.type === 'text') blocks.push(ev.content_block.text || '');
+        else if (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta') blocks[blocks.length - 1] += ev.delta.text;
         else if (ev.type === 'message_delta' && ev.delta?.stop_reason) stop = ev.delta.stop_reason;
-        else if (ev.type === 'error') throw new Error(ev.error?.message || 'The stream failed.');
+        else if (ev.type === 'error') throw new Error(ev.error?.message || 'Connection lost. Try again.');
       }
     }
-    if (stop === 'refusal') throw new Error('The AI declined this request. Rephrase it and try again.');
-    return full;
+    if (stop === 'refusal') throw new Error('The AI declined. Rephrase it.');
+    if (stop === 'max_tokens') throw new Error('Too much at once. Ask for less.');
+    // A fallback model can take over mid-answer: it either starts over (last block) or continues (all blocks).
+    for (const s of stop === 'end_turn' ? [blocks.at(-1), blocks.join('')] : []) {
+      try { return JSON.parse(s); } catch { /* try the next reading */ }
+    }
+    throw new Error('Unusable answer. Try again.');
   }
 
   return { getKey, setKey, clearKey, generate };

@@ -57,14 +57,14 @@
     return o;
   }
   // Never send what the user typed: strip form values before the HTML leaves the page.
-  function snippet(el) {
-    const c = el.cloneNode(true);
+  function snippet(el, max = 4000, deep = true) {
+    const c = el.cloneNode(deep);
     [c, ...c.querySelectorAll('input,textarea,script')].forEach(n => {
       if (n.localName === 'script') n.remove();
       else if (n.localName === 'input' || n.localName === 'textarea') { n.removeAttribute('value'); if (n.localName === 'textarea') n.textContent = ''; }
     });
     let h = c.outerHTML.replace(/\s*\n\s*/g, '\n').trim();
-    if (h.length > 900) { h = h.slice(0, 900); h = h.slice(0, h.lastIndexOf('>') + 1) + '\n<!-- …truncated -->'; }
+    if (h.length > max) { h = h.slice(0, max); h = h.slice(0, h.lastIndexOf('>') + 1) + '\n<!-- …truncated -->'; }
     return h;
   }
   function readHint(el) {
@@ -94,6 +94,187 @@
     };
   }
 
+  /* ─── elements around the picked one, so "the one next to it" can be changed too ─── */
+  const NEAR_MAX = 14;
+  function nearby(el) {
+    const me = el.getBoundingClientRect(), near = new Map();
+    const put = (x, where) => {
+      const r = x.getBoundingClientRect();
+      if (near.size >= NEAR_MAX || !r.width || !r.height || !x.checkVisibility({ visibilityProperty: true })) return;
+      where ||= r.bottom <= me.top + 1 ? 'above' : r.top >= me.bottom - 1 ? 'below' : r.right <= me.left + 1 ? 'left' : r.left >= me.right - 1 ? 'right' : 'overlapping';
+      near.set('n' + (near.size + 1), { el: x, where });
+    };
+    // Three levels up, because the visual neighbour is often the neighbour of a wrapper.
+    for (let n = el, i = 0; i < 3 && n.parentElement && n !== document.body; n = n.parentElement, i++) {
+      for (let a = n.previousElementSibling, b = n.nextElementSibling, k = 0; k < 3 && (a || b); k++) {
+        if (a) { put(a); a = a.previousElementSibling; }
+        if (b) { put(b); b = b.nextElementSibling; }
+      }
+      if (n.parentElement !== document.body) put(n.parentElement, 'contains it');
+    }
+    return near;
+  }
+  const describe = (ref, { el, where }) => {
+    const r = el.getBoundingClientRect(), box = where === 'contains it';
+    return {
+      ref, where, selector: selectorOf(el), label: labelOf(el), size: { w: Math.round(r.width), h: Math.round(r.height) },
+      html: snippet(el, 600, !box), computed: computedTokens(el), hint: readHint(el)
+    };
+  };
+
+  /* ─── live preview: temporary changes on the captured element, or on the ones around it ─── */
+  const LIVE = 'data-pp-live';
+  let target = null; // { el, near: nearby(el), before: {prop: value}, wrapped: [{ node, parts }], texts: [{ node, value }] }
+  let last = null;   // change currently shown, so a cancelled pick can bring it back
+  let sheet = null;
+
+  // Text is only replaced when it is one plain text node: replacing anything else can break React.
+  const textNode = el => (el.childNodes.length === 1 && el.firstChild.nodeType === 3 ? el.firstChild : null);
+
+  // Everything below comes from an AI that read page content, so it is built piece by piece through the
+  // CSS object model: a value can't smuggle in extra rules, and nothing that could load a URL gets through.
+  const safe = s => !/url\(|image-set\(|src\(|\\/i.test(s.value) && CSS.supports(s.property, s.value);
+  const add = (parent, css) => parent.cssRules[parent.insertRule(css, parent.cssRules.length)];
+
+  // "&" is the picked element, "@n1" one of the elements around it.
+  const byRef = ref => {
+    const el = ref === '&' ? target.el : target.near.get(ref.slice(1))?.el;
+    return el?.isConnected ? el : null;
+  };
+
+  function buildSheet({ styles, rules, keyframes }) {
+    const out = { styles: styles.filter(safe), rules: [], keyframes: [] };
+    sheet = new CSSStyleSheet();
+    const animated = new Set();
+    for (const k of keyframes) {
+      // The prefix keeps us from redefining an animation the page already uses.
+      if (!/^pp-[\w-]+$/.test(k.name)) continue;
+      const kf = add(sheet, `@keyframes ${k.name} {}`), frames = [];
+      for (const f of k.frames) {
+        const ok = f.styles.filter(safe);
+        if (!/^(from|to|\d+(\.\d+)?%)$/.test(f.at) || !ok.length) continue;
+        kf.appendRule(`${f.at} {}`);
+        const st = kf.cssRules[kf.cssRules.length - 1].style;
+        for (const s of ok) st.setProperty(s.property, s.value);
+        for (const p of st) animated.add(p);
+        frames.push({ at: f.at, styles: ok });
+      }
+      if (frames.length) out.keyframes.push({ name: k.name, frames });
+    }
+    // @scope: no selector can match outside the element it starts from. @layer: our !important beats the page's own.
+    const layer = add(sheet, '@layer pinpoint {}'), scopes = new Map();
+    const fill = (ref, selector, list) => {
+      if (!scopes.has(ref)) {
+        scopes.set(ref, add(layer, `@scope ([${LIVE}="${ref}"]) {}`));
+        byRef(ref).setAttribute(LIVE, ref);
+      }
+      const { style } = add(scopes.get(ref), `${selector} {}`);
+      for (const s of list) style.setProperty(s.property, s.value, 'important');
+      // !important would also beat the animation, so animated properties go without it.
+      for (const p of [...style]) if (animated.has(p)) style.setProperty(p, style.getPropertyValue(p));
+    };
+    fill('&', ':scope', out.styles);
+    for (const rule of rules) {
+      const ok = rule.styles.filter(safe);
+      const [, ref = '&', rest] = rule.selector.trim().match(/^(@n\d+)?(.*)$/s);
+      if (/[{}@;\\]|\/\*/.test(rest) || !ok.length || !byRef(ref)) continue;
+      try { fill(ref, (ref === '&' ? '' : ':scope') + rest.replaceAll('&', ':scope'), ok); } catch { continue; } // invalid selector
+      out.rules.push({ selector: rule.selector, styles: ok });
+    }
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    return out;
+  }
+
+  // Wraps every occurrence of some words in <span class="name">, so CSS can reach them.
+  // shortcut: words split across tags are not found, handle them if people ask for it.
+  function wrapWords({ in: ref, name, text }) {
+    const root = byRef(ref);
+    if (!root || !/^pp-[\w-]+$/.test(name) || !text.trim()) return false;
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), nodes = [];
+    while (walk.nextNode()) {
+      const n = walk.currentNode;
+      if (n.nodeValue.includes(text) && !n.parentElement.closest('script,style,textarea,svg')) nodes.push(n);
+    }
+    for (const node of nodes) {
+      const parts = node.nodeValue.split(text).flatMap((t, i) => {
+        const span = document.createElement('span');
+        span.className = name;
+        span.textContent = text;
+        return i ? [span, document.createTextNode(t)] : [document.createTextNode(t)];
+      });
+      node.replaceWith(...parts);
+      target.wrapped.push({ node, parts });
+    }
+    return nodes.length > 0;
+  }
+
+  function restore() {
+    if (sheet) document.adoptedStyleSheets = document.adoptedStyleSheets.filter(x => x !== sheet);
+    sheet = null;
+    if (!target) return;
+    // Newest first: a later word can sit inside a piece an earlier one created. The page gets its own nodes back.
+    for (const { node, parts } of target.wrapped.reverse()) {
+      if (!parts[0].isConnected) continue;
+      parts[0].replaceWith(node);
+      parts.slice(1).forEach(p => p.remove());
+    }
+    target.wrapped = [];
+    for (const { el } of [target, ...target.near.values()]) el.removeAttribute(LIVE);
+    for (const { node, value } of target.texts.reverse()) node.nodeValue = value;
+    target.texts = [];
+  }
+  // `change` is always the complete set, so every call starts again from the original element.
+  // Answers with the part of the change that is really on screen.
+  function preview(change) {
+    if (!target?.el.isConnected) return { gone: true };
+    restore();
+    last = change;
+    const { el, before } = target, cs = getComputedStyle(el);
+    for (const s of change.styles) before[s.property] ??= cs.getPropertyValue(s.property);
+    const skippedTexts = change.texts.filter(t => {
+      const root = byRef(t.in), node = root && textNode(root);
+      if (!node) return true;
+      target.texts.push({ node, value: node.nodeValue });
+      node.nodeValue = t.text;
+    });
+    const words = change.words.filter(wrapWords);
+    const css = buildSheet(change);
+    return { ...css, words, skippedTexts: skippedTexts.length, before: { ...before } };
+  }
+  // Measures with and without the change in one go, so nothing flickers on screen.
+  function check() {
+    if (!target?.el.isConnected) return { gone: true };
+    const { el, near } = target, change = last, scroll = [scrollX, scrollY];
+    // Without this, a page with CSS transitions would be measured halfway through one.
+    const still = new CSSStyleSheet();
+    still.replaceSync('*, *::before, *::after { transition: none !important; }');
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, still];
+    try {
+      if (change) preview({ ...change, keyframes: [] }); // our own animations stand still too
+      // Neighbours that were changed on purpose are not reported for moving, but their text is checked too.
+      const edited = [...near.values()].map(n => n.el).filter(x => !x.contains(el) &&
+        (x.hasAttribute(LIVE) || target.texts.some(t => x.contains(t.node)) || target.wrapped.some(w => x.contains(w.parts[0]))));
+      const now = PPCheck.measure(el, edited);
+      restore();
+      const found = PPCheck.compare(change ? PPCheck.measure(el, edited) : now, now, el, edited);
+      return { found };
+    } finally {
+      if (change) preview(change);
+      el.getBoundingClientRect(); // settle the styles before transitions are allowed again
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter(x => x !== still);
+      scrollTo({ left: scroll[0], top: scroll[1], behavior: 'instant' });
+    }
+  }
+  function setTarget(el, near) {
+    target = { el, near, before: {}, wrapped: [], texts: [] };
+    last = null;
+  }
+  chrome.runtime.onMessage.addListener((m, _sender, reply) => {
+    if (m.type === 'pp:preview') reply(preview(m.change));
+    else if (m.type === 'pp:check') reply(check());
+    else if (m.type === 'pp:clear') { restore(); last = null; reply({}); }
+  });
+
   /* ─── overlay ─── */
   function mount() {
     if (hostEl) return;
@@ -121,7 +302,9 @@
   const onMove = e => { const el = e.target; if (el && el.nodeType === 1) show(el); };
   function onClick(e) {
     e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
-    const data = capture(e.target, e);
+    const near = nearby(e.target);
+    const data = { ...capture(e.target, e), nearby: [...near].map(([ref, n]) => describe(ref, n)) };
+    setTarget(e.target, near);
     hide();
     chrome.storage.local.set({ [KEY]: false });
     // Two frames so the highlight is gone before the side panel takes its screenshot.
@@ -140,8 +323,8 @@
     document[m]('click', onClick, true);
     document[m]('keydown', onKey, true);
     ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'submit'].forEach(t => document[m](t, swallow, true));
-    if (on) { mount(); document.documentElement.style.cursor = 'crosshair'; }
-    else { hide(); document.documentElement.style.cursor = ''; }
+    if (on) { restore(); mount(); document.documentElement.style.cursor = 'crosshair'; }
+    else { hide(); document.documentElement.style.cursor = ''; if (last) preview(last); }
   }
 
   chrome.storage.local.get(KEY, r => setOn(!!r[KEY]));

@@ -8,8 +8,11 @@
 </head>
 <body>
   <header>
-    <b>Pinpoint</b>
     <button id="pick" class="primary">Pick element</button>
+    <button id="check" title="Did anything move, collide or get uneven?" disabled>Check</button>
+    <button id="undo" disabled>Undo</button>
+    <button id="copy" title="Copy the prompt for any other AI tool" disabled>Copy</button>
+    <button id="send" title="Send to Claude Code or Cursor" disabled>Send</button>
   </header>
 
   <details id="connect">
@@ -21,14 +24,17 @@
         <button id="saveKey" class="primary">Save key</button>
         <button id="clearKey">Remove</button>
       </div>
-      <p class="muted">Stored only in this browser and sent only to api.anthropic.com.</p>
-      <button id="signIn" disabled>Sign in with a Pinpoint account (coming soon)</button>
+      <p class="muted">Stays in this browser. Sent only to Anthropic.</p>
+      <button id="signIn" disabled>Sign in (coming soon)</button>
     </div>
   </details>
 
-  <p id="empty" class="muted">Click <b>Pick element</b>, then click anything on the page. Esc cancels.</p>
+  <section id="sent" class="card" role="status" hidden></section>
+
+  <p id="empty" class="muted">Click <b>Pick element</b>, then click the page.</p>
 
   <main id="main" hidden>
+    <section id="found" class="card" role="status" hidden></section>
     <section class="card">
       <div id="shot" hidden></div>
       <div id="label" class="mono"></div>
@@ -36,21 +42,21 @@
       <div id="hint" class="muted"></div>
     </section>
 
-    <label for="request">What should change?</label>
-    <textarea id="request" rows="3" placeholder="e.g. make this button bigger and green"></textarea>
-
-    <label for="target">Prompt for</label>
-    <select id="target">
-      <option value="builder">App builder chat (Lovable, Bolt, v0)</option>
-      <option value="agent">Coding agent (Claude Code, Cursor)</option>
-    </select>
-
-    <button id="gen" class="primary">Generate with AI</button>
-
-    <label for="out">Prompt <span id="stats" class="muted"></span></label>
-    <textarea id="out" rows="10"></textarea>
-    <button id="copy">Copy prompt</button>
+    <div id="log" role="log" aria-label="Chat"></div>
     <p id="status" class="muted" role="status"></p>
+
+    <label for="request">What should change?</label>
+    <textarea id="request" rows="3" placeholder="bigger and green"></textarea>
+    <div class="row">
+      <button id="gen" class="primary">Change it</button>
+    </div>
+
+    <section id="result" hidden>
+      <details>
+        <summary>Prompt</summary>
+        <pre id="out" class="mono"></pre>
+      </details>
+    </section>
   </main>
 
   <script src="prompt.js"></script>

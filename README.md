@@ -1,38 +1,51 @@
 # Pinpoint
 
-A Chrome extension that turns "change this button" into a precise prompt for an AI coding tool. Click any element on a page, say what should change, and copy a prompt that touches only that element.
+Click an element on a web page, say what should change, see it live, then send it to Claude Code or Cursor.
 
 ## What you need
 
-- Google Chrome (or another Chromium browser with side panels)
-- Optional: an Anthropic API key from [console.anthropic.com](https://console.anthropic.com), for the **Generate with AI** button. API use is paid.
+- Brave, Google Chrome, or another Chromium browser with side panels
+- [Node.js](https://nodejs.org) 18 or newer, for the helper
+- An Anthropic API key from [console.anthropic.com](https://console.anthropic.com). API use is paid. The key is stored in your browser and sent only to `api.anthropic.com`.
+- The code: `git clone https://github.com/adriankamenistak/pinpoint.git`. The commands below use `C:\Users\Adrian\Projects\Pinpoint`; replace it with your folder.
 
-## Install
+There is nothing to build. After loading the extension, refresh any tabs that were already open.
 
-There is nothing to build.
+## Set up
 
-1. Download the code: `git clone https://github.com/adriankamenistak/pinpoint.git`
-2. Open `chrome://extensions` and turn on **Developer mode**.
-3. Click **Load unpacked** and choose the `extension` folder.
-4. Reload any tabs that were already open.
+1. In `brave://extensions` (or `chrome://extensions`), turn on Developer mode, choose **Load unpacked** and pick the `extension` folder.
+2. In the panel, open **AI connection** and save an Anthropic API key.
+3. Install the helper:
+
+   ```powershell
+   npm install --prefix C:\Users\Adrian\Projects\Pinpoint\helper
+   ```
+
+4. Connect it to Claude Code:
+
+   ```powershell
+   claude mcp add --scope user pinpoint -- node C:\Users\Adrian\Projects\Pinpoint\helper\index.js
+   ```
+
+   Or to Cursor, in `~/.cursor/mcp.json`:
+
+   ```json
+   { "mcpServers": { "pinpoint": { "command": "node", "args": ["C:\\Users\\Adrian\\Projects\\Pinpoint\\helper\\index.js"] } } }
+   ```
+
+5. Start a new Claude Code or Cursor session.
 
 ## Use
 
-1. Click the Pinpoint icon in the toolbar to open the side panel.
-2. Click **Pick element**, then click something on the page. `Esc` cancels.
-3. Write what should change and pick who the prompt is for: an app builder chat (Lovable, Bolt, v0) or a coding agent (Claude Code, Cursor).
-4. Click **Copy prompt**.
+Pick an element, describe the change, press **Send**. Then type `apply pinpoint` in Claude Code or Cursor, in the project the page belongs to.
 
-This works without an API key. To let AI write the prompt, open **AI connection**, paste your key and click **Save key**, then use **Generate with AI**. The key is stored in your browser and sent only to `api.anthropic.com`.
+Sent changes are stored in `~/.pinpoint/queue`. The helper accepts them only from this extension's ID, which depends on the folder path. If you move the folder, update `ORIGIN` in `helper/index.js`.
+
+## Test
+
+- `npm test` in `helper`
+- Serve this folder (`python -m http.server 8123`), open `dev/test.html` and `dev/sidepanel-test.html`, and run `__test()` in the console.
 
 ## Development
 
-After changing a file, click the reload icon on the extension's card in `chrome://extensions`.
-
-The pages in `dev/` run parts of the extension with fake Chrome APIs. Start a server in the repo folder:
-
-```
-python -m http.server 8123 --bind 127.0.0.1
-```
-
-Then open <http://127.0.0.1:8123/dev/test.html> or <http://127.0.0.1:8123/dev/sidepanel-test.html>.
+After changing a file, click the reload icon on the extension's card in `brave://extensions` and refresh the page. The pages in `dev/` run parts of the extension with fake Chrome APIs.

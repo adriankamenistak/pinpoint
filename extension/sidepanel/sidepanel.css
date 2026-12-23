@@ -1,18 +1,30 @@
 :root { color-scheme: dark; --bg:#0f1115; --card:#181b22; --line:#2a2f3a; --fg:#e8eaf0; --muted:#8b93a7; --accent:#7c5cff; }
 * { box-sizing: border-box; }
 body { margin:0; padding:12px; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui,sans-serif; }
-header { display:flex; align-items:center; justify-content:space-between; margin-bottom:12px; }
-header b { font-size:15px; }
+header { position:sticky; top:0; z-index:1; display:flex; flex-wrap:wrap; gap:6px; margin:-12px -12px 12px; padding:10px 12px; background:var(--bg); border-bottom:1px solid var(--line); }
+#found, #sent { margin-bottom:12px; }
+#found ul, #sent ul { margin:0; padding-left:18px; }
 main { display:flex; flex-direction:column; gap:4px; }
 label { font-weight:600; margin-top:14px; }
-button.primary#gen { margin-top:12px; }
-#copy { margin-top:8px; }
-#status { margin:10px 0 0; }
+main > .row { margin-top:8px; }
+#log { display:flex; flex-direction:column; gap:6px; margin-top:12px; }
+#log:empty { display:none; }
+#log p { margin:0; padding:7px 10px; border-radius:8px; white-space:pre-wrap; overflow-wrap:anywhere; }
+#log .me { align-self:flex-end; max-width:88%; background:#33295f; }
+#log .ai { background:var(--card); border:1px solid var(--line); }
+#log .note { margin:0; padding:0 10px; background:none; border:0; }
+#log .note summary { font-weight:400; }
+#found details { margin:0; padding:0; border:0; }
+#found summary { font-weight:400; color:var(--muted); }
+#status { margin:8px 0 0; }
+#status:empty { display:none; }
+#result { margin-top:20px; }
+#out { margin:8px 0 0; max-height:320px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
 .muted { color:var(--muted); font-weight:400; }
-.mono, textarea#out { font-family: ui-monospace, Consolas, monospace; font-size:12px; }
+.mono { font-family: ui-monospace, Consolas, monospace; font-size:12px; }
 .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px; display:flex; flex-direction:column; gap:4px; }
 #shot img { max-width:100%; max-height:140px; object-fit:contain; border-radius:4px; background:#000; }
-textarea, select { width:100%; background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:8px; font:inherit; }
+textarea { width:100%; background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:8px; font:inherit; }
 textarea { resize:vertical; }
 button { border:1px solid var(--line); background:var(--card); color:var(--fg); border-radius:6px; padding:7px 12px; font:inherit; cursor:pointer; }
 button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }

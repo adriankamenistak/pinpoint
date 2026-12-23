@@ -5,7 +5,8 @@
 <div id="app" data-lov-id="app-root">
   <h1 class="title">Welcome</h1>
   <button class="btn">Buy now</button>
-  <button class="btn">Learn more</button>
+  <button class="btn" style="margin-left: 4px">Learn more</button>
+  <a class="mixed" href="#">Read <b>this</b></a>
   <input class="field" value="secret-password-123">
 </div>
 <pre id="result"></pre>
@@ -17,9 +18,113 @@ window.chrome = {
     local: { get: (k, cb) => cb({ ...window.__store }), set: o => { const old = {}; for (const k in o) { old[k] = { newValue: o[k] }; } Object.assign(window.__store, o); lis.forEach(f => f(old)); } },
     onChanged: { addListener: f => lis.push(f) }
   },
-  runtime: { sendMessage: m => window.__sent.push(m) }
+  runtime: { sendMessage: m => window.__sent.push(m), onMessage: { addListener: f => { window.__page = f; } } }
 };
 </script>
 <script src="../extension/content/source-hint.js"></script>
+<script src="../extension/content/check.js"></script>
 <script src="../extension/content/inspect.js"></script>
+<script>
+// Self-check: run __test() in the console. Picks elements for real and drives the preview messages.
+window.__test = async () => {
+  const ok = [], check = (name, v) => { ok.push(`${v ? 'ok  ' : 'FAIL'} ${name}`); };
+  const ask = m => { let a; __page(m, {}, x => { a = x; }); return a; };
+  const pick = async el => {
+    chrome.storage.local.set({ pp_inspect: true });
+    el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    const n = __sent.length;
+    for (let i = 0; i < 100 && __sent.length === n; i++) await new Promise(r => setTimeout(r, 10));
+    return __sent.at(-1).data;
+  };
+  const app = document.querySelector('#app'), original = app.innerHTML;
+  const [first, btn] = document.querySelectorAll('.btn');
+  const css = l => l.map(([property, value]) => ({ property, value }));
+  const change = (styles, text = null, more) => ({ type: 'pp:preview', change: { styles: css(styles), words: [], rules: [], keyframes: [], texts: text === null ? [] : [{ in: '&', text }], notes: null, ...more } });
+
+  await pick(btn);
+  let a = ask(change([['background-color', 'green'], ['font-size', '20px']], 'Go'));
+  check('styles and text shown', getComputedStyle(btn).backgroundColor === 'rgb(0, 128, 0)' && btn.textContent === 'Go');
+  check('other button untouched', getComputedStyle(first).backgroundColor === 'rgb(37, 99, 235)' && first.textContent === 'Buy now');
+  check('before values', a.before['background-color'] === 'rgb(37, 99, 235)' && !a.skippedTexts);
+  a = ask(change([['background-color', 'red']]));
+  check('next change replaces the last', getComputedStyle(btn).fontSize !== '20px' && btn.textContent === 'Learn more');
+  check('before stays the original', a.before['background-color'] === 'rgb(37, 99, 235)');
+  chrome.storage.local.set({ pp_inspect: true });
+  check('picking hides the preview', app.innerHTML === original);
+  chrome.storage.local.set({ pp_inspect: false });
+  check('cancelled pick brings it back', getComputedStyle(btn).backgroundColor === 'rgb(255, 0, 0)');
+  a = ask(change([['background', 'url(https://example.com/x)'], ['background', 'u\\72l(x)'], ['nonsense', '1'], ['color', 'red']]));
+  check('urls and invalid CSS refused', a.styles.length === 1 && a.styles[0].property === 'color');
+  ask({ type: 'pp:clear' });
+  check('clear restores exactly', app.innerHTML === original);
+  await pick(btn); ask(change([['color', 'red']])); await pick(first);
+  check('new pick clears the old element', app.innerHTML === original);
+  const mixed = document.querySelector('.mixed');
+  await pick(mixed);
+  check('mixed content keeps its text', ask(change([], 'X')).skippedTexts === 1 && mixed.innerHTML === 'Read <b>this</b>');
+  const link = mixed.querySelector('b'), node = mixed.firstChild, sheets = document.adoptedStyleSheets.length;
+  a = ask(change([['color', 'red'], ['animation', 'pp-glow 1s infinite']], null, {
+    words: [{ in: '&', name: 'pp-w', text: 'Read' }, { in: '&', name: 'pp-x', text: 'ea' }, { in: '&', name: 'pp-no', text: 'missing' }, { in: '&', name: 'btn', text: 'this' }],
+    rules: [
+      { selector: '& b', styles: css([['text-decoration-line', 'underline']]) }, { selector: '& .pp-w', styles: css([['font-size', '30px']]) },
+      { selector: '&:hover', styles: css([['opacity', '0.5']]) }, { selector: 'h1', styles: css([['color', 'red']]) }, { selector: '& ~ *', styles: css([['color', 'red']]) },
+      { selector: 'b{background:url(x)}/*', styles: css([['color', 'red']]) }, { selector: '&[', styles: css([['color', 'red']]) }, { selector: '& b', styles: css([['background', 'url(x)']]) }
+    ],
+    keyframes: [{ name: 'pp-glow', frames: [{ at: 'from', styles: css([['color', 'orange']]) }, { at: 'to', styles: css([['color', 'orange']]) }, { at: 'x{}', styles: css([['color', 'red']]) }] },
+      { name: 'theirs', frames: [{ at: 'to', styles: css([['color', 'red']]) }] }]
+  }));
+  await new Promise(r => setTimeout(r, 60));
+  check('single words styled', getComputedStyle(mixed.querySelector('.pp-w')).fontSize === '30px' && mixed.textContent === 'Read this');
+  check('inner tag styled', getComputedStyle(link).textDecorationLine === 'underline');
+  check('animation beats the previewed color', getComputedStyle(mixed).color === 'rgb(255, 165, 0)');
+  check('nothing outside the element changes', getComputedStyle(document.querySelector('h1')).color === 'rgb(0, 0, 0)' && getComputedStyle(document.querySelector('.field')).color === 'rgb(0, 0, 0)');
+  check('bad rules, names and words refused', a.rules.length === 5 && a.words.length === 2 && a.keyframes.length === 1 && a.keyframes[0].frames.length === 2 && ![...document.adoptedStyleSheets.at(-1).cssRules].some(x => x.cssText.includes('url')));
+  ask({ type: 'pp:clear' });
+  check('words and styles fully removed', app.innerHTML === original && mixed.firstChild === node && document.adoptedStyleSheets.length === sheets - 1);
+  // Layout check, on a row of three equal boxes with 10px between them and a caption below.
+  const row = document.createElement('div');
+  row.innerHTML = '<div style="display:flex;gap:10px;width:400px"><div class="c">One</div><div class="c">Two</div><div class="c">Three</div></div><p id="cap" style="margin:10px 0">Caption</p>';
+  const st = document.createElement('style');
+  st.textContent = '.c{width:80px;padding:8px;background:#ddd;transition:all 1s}';
+  row.prepend(st); app.append(row);
+  const two = row.querySelectorAll('.c')[1], laid = row.innerHTML;
+  await pick(two);
+  const find = () => ask({ type: 'pp:check' }).found, has = (f, t, old = false) => f.some(x => x.text.includes(t) && x.old === old);
+  check('untouched layout is clean', find().length === 0);
+  ask(change([['color', 'red']])); check('a color change moves nothing', find().length === 0);
+  ask(change([['padding', '20px 8px']])); let f = find();
+  check('growing taller moves what is below, despite transitions', has(f, 'Moved 24px down: "Caption"') && !f.some(x => x.text.includes('"Two"')));
+  ask(change([['margin-right', '15px']])); f = find();
+  check('uneven spacing found', has(f, 'Uneven gaps: 10px to "One", 25px to "Three"') && has(f, 'Gap to "Three": 10px → 25px') && has(f, 'Moved 15px right: "Three"'));
+  ask(change([['padding-left', '20px']])); check('uneven inside found', has(find(), '20px left, 8px right'));
+  ask(change([['position', 'relative'], ['left', '88px']])); check('colliding text found', has(find(), 'Text collides: "Two" + "Three"'));
+  ask(change([['width', '10px'], ['padding', '0']])); check('text sticking out found', has(find(), 'sticks out'));
+  ask(change([['width', '10px'], ['overflow', 'hidden']])); check('cut off text found', has(find(), 'cut off'));
+  ask(change([], null, { words: [{ in: '&', name: 'pp-w', text: 'Two' }], rules: [{ selector: '& .pp-w', styles: css([['animation', 'pp-m 1s infinite']]) }], keyframes: [{ name: 'pp-m', frames: [{ at: 'to', styles: css([['opacity', '0']]) }] }] }));
+  check('styled words are not a layout problem, and stay on', find().length === 0 && !!two.querySelector('.pp-w'));
+  ask({ type: 'pp:clear' });
+  const { nearby } = await pick(two), ref = t => '@' + nearby.find(n => n.html.includes(t) && n.where !== 'contains it').ref, [one, , three] = row.querySelectorAll('.c');
+  check('neighbours are listed with their place', nearby.find(n => n.html.includes('>One<')).where === 'left' && nearby.find(n => n.html.includes('>Three<')).where === 'right' && nearby.some(n => n.where === 'contains it') && nearby.find(n => n.html.includes('Caption')).where === 'below');
+  check('typed values of neighbours never leave', !JSON.stringify(nearby).includes('secret-password'));
+  a = ask(change([], null, {
+    texts: [{ in: ref('>Three<'), text: 'Drei' }, { in: '@n99', text: 'x' }], words: [{ in: ref('>One<'), name: 'pp-o', text: 'ne' }],
+    rules: [{ selector: ref('>Three<'), styles: css([['outline-style', 'solid'], ['height', '60px']]) }, { selector: `${ref('>One<')} .pp-o`, styles: css([['font-size', '30px']]) }, { selector: '@n99', styles: css([['color', 'red']]) }, { selector: `${ref('>One<')}, @n2`, styles: css([['color', 'red']]) }]
+  }));
+  check('neighbours change, the picked one does not', getComputedStyle(three).outlineStyle === 'solid' && three.textContent === 'Drei' && getComputedStyle(one.querySelector('.pp-o')).fontSize === '30px' && getComputedStyle(two).outlineStyle === 'none');
+  check('unknown and mixed refs refused', a.rules.length === 2 && a.skippedTexts === 1 && a.words.length === 1);
+  f = find();
+  check('check ignores what was changed on purpose', has(f, '"Caption"') && !f.some(x => /(wider|taller).*"(Drei|One)"/.test(x.text)));
+  ask({ type: 'pp:clear' });
+  check('neighbours fully restored', row.innerHTML === laid);
+  two.style.marginRight = '15px'; await pick(two);
+  check('old problems are marked as old', has(find(), 'Uneven gaps', true));
+  two.removeAttribute('style'); check('check leaves the page as it was', row.innerHTML === laid);
+  row.remove();
+  const html = (await pick(document.querySelector('.field'))).html;
+  check('typed values never leave', !html.includes('secret-password'));
+  await pick(btn); btn.remove();
+  check('gone is reported', ask(change([])).gone === true);
+  return ok;
+};
+</script>
 </body></html>

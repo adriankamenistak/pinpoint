@@ -10,5 +10,5 @@ window.chrome = { runtime: { onMessage: { addListener: f => { listener = f; } } 
 window.__send = text => new Promise(r => listener({ type: 'pp:fill', text }, {}, r));
 document.getElementById('ta').addEventListener('input', () => window.__inputEvents++);
 </script>
-<script src="../extension/content/adapters.js"></script>
+<script src="parked/adapters.js"></script>
 </body></html>
